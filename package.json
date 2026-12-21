@@ -1,0 +1,26 @@
+{
+  "name": "docket",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "check": "vp check --deny-warnings && vp test",
+    "dev": "pnpm --filter @judexlabs/docket-web dev",
+    "format": "vp fmt",
+    "lint": "vp check --deny-warnings",
+    "test": "vp test"
+  },
+  "devDependencies": {
+    "@interfere/landmines": "^0.4.0",
+    "@types/node": "^26.6.12",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.0.2",
+    "vite-plus": "^1.10.0"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@12.30.1"
+}

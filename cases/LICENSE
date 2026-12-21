@@ -1,0 +1,47 @@
+# Docket Community Case Archive License (`CC-BY-SA-4.0`)
+
+Original community-authored case records, structured summaries, kill criteria,
+challenge rationales, and canonical JSON exports stored under `cases/` are
+licensed under the **Creative Commons Attribution-ShareAlike 4.0 International
+License** (`CC BY-SA 4.0`).
+
+- **SPDX Identifier:** `CC-BY-SA-4.0`
+- **Summary:** https://creativecommons.org/licenses/by-sa/4.0/
+- **Full Legal Code:** https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+## Summary of Terms
+
+You are free to:
+
+- **Share** — copy and redistribute the material in any medium or format.
+- **Adapt** — remix, transform, and build upon the material for any purpose,
+  even commercially.
+
+Under the following terms:
+
+- **Attribution** — give appropriate credit, provide a link to the license, and
+  indicate if changes were made.
+- **ShareAlike** — if you remix, transform, or build upon the material, you must
+  distribute your contributions under the same license (`CC BY-SA 4.0`).
+- **No additional restrictions** — you may not apply legal terms or
+  technological measures that legally restrict others from doing anything the
+  license permits.
+
+## Explicit Disclaimer: Third-Party Exhibit Excerpts
+
+Third-party exhibit excerpts quoted or referenced inside case files (for example,
+short snippets from public issue trackers, documentation pages, pricing pages,
+or community posts) are **expressly excluded** from `CC BY-SA 4.0`. Those excerpts
+remain the copyright and property of their respective authors and rights holders.
+
+- **No full-page mirroring:** Do not archive, mirror, or redistribute complete
+  third-party web pages, articles, or paywalled content under `cases/`.
+- Only short, strictly necessary attributed excerpts accompanied by a canonical
+  public `sourceUrl` and SHA-256 verification fingerprint may be recorded.
+
+## Trademarks & Code
+
+- Code, schemas, and software in the rest of this repository are licensed under
+  `Apache-2.0` (see `../LICENSE`).
+- "Judex", "Judex Labs", and "Docket" trademarks and brand assets are reserved
+  (see `../NOTICE`).
