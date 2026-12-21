@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { KeyRound, LogOut, Menu, Monitor, Moon, Plus, Scale, Sun, User } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
@@ -59,6 +59,8 @@ export function SiteHeader() {
 
   const navigate = useNavigate();
 
+  const router = useRouter();
+
   const { data: session } = authClient.useSession();
 
   useEffect(() => {
@@ -93,6 +95,8 @@ export function SiteHeader() {
 
   async function handleSignOut() {
     await authClient.signOut();
+
+    await router.invalidate();
 
     await navigate({ to: '/' });
   }

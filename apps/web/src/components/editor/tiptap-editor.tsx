@@ -95,6 +95,7 @@ function MountedTiptapEditor({
 
   const editor = useEditor({
     immediatelyRender: false,
+    shouldRerenderOnTransaction: true,
     extensions: [
       StarterKit.configure({
         link: false,
@@ -291,6 +292,17 @@ function MountedTiptapEditor({
             type="url"
             value={linkDraft}
             onChange={(event) => setLinkDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+
+                applyLink();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+
+                setLinkOpen(false);
+              }
+            }}
             placeholder="https://example.com"
             aria-label="Link URL"
             className="h-8 text-xs"

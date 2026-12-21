@@ -1,4 +1,4 @@
-import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { TurnstileField } from '@/components/auth/turnstile-field.tsx';
 import { Button } from '@/components/ui/button.tsx';
@@ -21,6 +21,8 @@ function SignInPage() {
 
   const navigate = useNavigate();
 
+  const router = useRouter();
+
   const searchStr = useLocation({ select: (location) => location.searchStr });
 
   const safeRedirect = getSafeRedirectPath(new URLSearchParams(searchStr).get('redirect'), '/');
@@ -35,11 +37,19 @@ function SignInPage() {
 
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
 
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+
   const [submitting, setSubmitting] = useState(false);
 
   const [oauthBusy, setOauthBusy] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+
+  function resetTurnstile() {
+    setTurnstileToken(null);
+
+    setTurnstileResetKey((prev) => prev + 1);
+  }
 
   async function handleEmailSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,6 +78,8 @@ function SignInPage() {
         if (result.error) {
           setError(result.error.message ?? 'Unable to create account.');
 
+          resetTurnstile();
+
           return;
         }
       } else {
@@ -80,13 +92,19 @@ function SignInPage() {
         if (result.error) {
           setError(result.error.message ?? 'Invalid email or password.');
 
+          resetTurnstile();
+
           return;
         }
       }
 
+      await router.invalidate();
+
       await navigate({ href: safeRedirect });
     } catch {
       setError('Authentication request failed. Please try again.');
+
+      resetTurnstile();
     } finally {
       setSubmitting(false);
     }
@@ -144,6 +162,8 @@ function SignInPage() {
               setMode(value as 'sign-in' | 'sign-up');
 
               setError(null);
+
+              resetTurnstile();
             }}
           >
             <TabsList className="w-full">
@@ -184,6 +204,7 @@ function SignInPage() {
                   />
                 </div>
                 <TurnstileField
+                  key={`turnstile-sign-in-${turnstileResetKey}`}
                   siteKey={authConfig.turnstileSiteKey}
                   action="sign-in"
                   onToken={setTurnstileToken}
@@ -237,6 +258,7 @@ function SignInPage() {
                   />
                 </div>
                 <TurnstileField
+                  key={`turnstile-sign-up-${turnstileResetKey}`}
                   siteKey={authConfig.turnstileSiteKey}
                   action="sign-up"
                   onToken={setTurnstileToken}

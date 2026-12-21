@@ -1,7 +1,7 @@
 import { type SignalType, sanitizeTiptapDoc, validateExhibitUrl } from '@judexlabs/docket-protocol';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DraftCritiquePanel } from '@/components/cases/draft-critique-panel.tsx';
 import { TiptapEditor, emptyTiptapDoc } from '@/components/editor/tiptap-editor.tsx';
 import { Button } from '@/components/ui/button.tsx';
@@ -23,6 +23,7 @@ import {
 } from '@/lib/ai-stream.ts';
 import { authClient } from '@/lib/auth-client.ts';
 import { DOCKET_CATEGORIES, SIGNAL_TYPES } from '@/lib/case/constants.ts';
+import { createDraftExhibitIdGenerator, normalizeDraftBodyText } from '@/lib/case/draft.ts';
 import { signalTypeLabel } from '@/lib/case/ui.ts';
 import { createDocketRpcClient } from '@/lib/orpc-client.ts';
 
@@ -51,6 +52,22 @@ function SubmitCasePage() {
   const [bodyText, setBodyText] = useState('');
 
   const [exhibits, setExhibits] = useState<DraftExhibit[]>([]);
+
+  const nextExhibitIdRef = useRef(createDraftExhibitIdGenerator(0));
+
+  function addExhibitRow() {
+    const id = nextExhibitIdRef.current();
+
+    setExhibits((prev) => [
+      ...prev,
+      {
+        id,
+        signalType: 'USER_COMPLAINT',
+        sourceUrl: '',
+        excerptText: '',
+      },
+    ]);
+  }
 
   const [byokKey, setByokKey] = useState('');
 
@@ -89,18 +106,6 @@ function SubmitCasePage() {
     } else {
       clearByokKeyFromSession();
     }
-  }
-
-  function addExhibitRow() {
-    setExhibits((prev) => [
-      ...prev,
-      {
-        id: `draft_${prev.length + 1}`,
-        signalType: 'USER_COMPLAINT',
-        sourceUrl: '',
-        excerptText: '',
-      },
-    ]);
   }
 
   function updateExhibitRow(index: number, patch: Partial<DraftExhibit>) {
@@ -150,7 +155,7 @@ function SubmitCasePage() {
             oneLiner: oneLiner.trim(),
             targetPersona: targetPersona.trim() || undefined,
             category,
-            bodyText: bodyText.trim() || undefined,
+            bodyText: normalizeDraftBodyText(bodyText),
             exhibits: validExhibits.length > 0 ? validExhibits : undefined,
           },
         }),
