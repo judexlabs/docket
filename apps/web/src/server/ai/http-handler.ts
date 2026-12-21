@@ -1,0 +1,353 @@
+import type { ExecutionContext } from '@cloudflare/workers-types';
+import {
+  ChallengeBasisSchema,
+  ChallengeSeveritySchema,
+  ChallengeStatusSchema,
+  PanelRoleSchema,
+  SignalTypeSchema,
+  VerificationStatusSchema,
+} from '@judexlabs/docket-protocol';
+import { eq } from 'drizzle-orm';
+import { createUIMessageStream, createUIMessageStreamResponse } from 'ai';
+import { z } from 'zod';
+import { createDb } from '../../db/index.ts';
+import { cases, challenges, exhibits } from '../../db/schema.ts';
+import { resolveAuthActor } from '../auth-context.ts';
+import type { DocketEnv } from '../env.ts';
+import { assertCaseReadable } from '../orpc/case-visibility.ts';
+import { runStructuredEvaluation } from './evaluate.ts';
+import type {
+  HeuristicCaseInput,
+  HeuristicChallengeInput,
+  HeuristicExhibitInput,
+} from './heuristic.ts';
+import type { ResolvedAiModel } from './provider.ts';
+
+const MAX_BODY_BYTES = 32 * 1024;
+
+const DraftExhibitSchema = z.object({
+  id: z.string().min(1).max(120),
+  signalType: SignalTypeSchema,
+  sourceUrl: z.string().min(1).max(2048),
+  excerptText: z.string().min(1).max(4000),
+  verificationStatus: VerificationStatusSchema.default('PENDING'),
+});
+
+const EvaluateRequestSchema = z.object({
+  mode: z.enum(['evaluate', 'draft', 'copilot']).default('evaluate'),
+  caseId: z.string().min(1).max(120).optional(),
+  panelRole: PanelRoleSchema.default('INTAKE_TRIAGE'),
+  prompt: z.string().max(4000).optional(),
+  draft: z
+    .object({
+      title: z.string().min(1).max(200),
+      oneLiner: z.string().min(1).max(400),
+      targetPersona: z.string().max(160).optional(),
+      category: z.string().max(64).optional(),
+      bodyText: z.string().max(8000).optional(),
+      exhibits: z.array(DraftExhibitSchema).max(20).optional(),
+    })
+    .optional(),
+});
+
+function hasExplicitApiKeyHeader(request: Request) {
+  if (request.headers.get('x-api-key') !== null) {
+    return true;
+  }
+
+  const authHeader = request.headers.get('authorization')?.trim() ?? '';
+
+  return /^Bearer\s+dk_\S+$/i.test(authHeader);
+}
+
+function isSameOriginRequest(request: Request) {
+  const originHeader = request.headers.get('origin')?.trim();
+
+  if (!originHeader) {
+    return false;
+  }
+
+  try {
+    return new URL(originHeader).origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function readBoundedText(request: Request, maxBytes: number) {
+  const contentLengthHeader = request.headers.get('content-length');
+
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false as const };
+    }
+  }
+
+  if (!request.body) {
+    return { ok: true as const, text: '' };
+  }
+
+  const reader = request.body.getReader();
+
+  const chunks: Uint8Array[] = [];
+
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+
+    if (done) {
+      break;
+    }
+
+    total += value.byteLength;
+
+    if (total > maxBytes) {
+      await reader.cancel();
+
+      return { ok: false as const };
+    }
+
+    chunks.push(value);
+  }
+
+  const merged = new Uint8Array(total);
+
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+
+    offset += chunk.byteLength;
+  }
+
+  return { ok: true as const, text: new TextDecoder().decode(merged) };
+}
+
+function chunkText(text: string, size = 120) {
+  const chunks: string[] = [];
+
+  for (let i = 0; i < text.length; i += size) {
+    chunks.push(text.slice(i, i + size));
+  }
+
+  return chunks.length > 0 ? chunks : [''];
+}
+
+export async function handleAiEvaluateRequest(
+  request: Request,
+  env: DocketEnv,
+  ctx?: ExecutionContext,
+  opts?: {
+    modelFactory?: (env: DocketEnv, byokApiKey?: string | null) => ResolvedAiModel | null;
+  },
+) {
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ message: 'Method Not Allowed. Use POST.' }), {
+      status: 405,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        allow: 'POST',
+      },
+    });
+  }
+
+  const hasCookie = Boolean(request.headers.get('cookie')?.trim());
+
+  if (hasCookie && !hasExplicitApiKeyHeader(request) && !isSameOriginRequest(request)) {
+    return Response.json(
+      { message: 'Cross-origin cookie-authenticated AI requests are rejected.' },
+      { status: 403 },
+    );
+  }
+
+  const actor = await resolveAuthActor(request, env, ctx);
+
+  if (!actor) {
+    return Response.json({ message: 'Authentication required for AI execution.' }, { status: 401 });
+  }
+
+  const bodyResult = await readBoundedText(request, MAX_BODY_BYTES);
+
+  if (!bodyResult.ok) {
+    return Response.json({ message: 'Request body exceeds 32 KB limit.' }, { status: 413 });
+  }
+
+  let parsedJson: unknown;
+
+  try {
+    parsedJson = JSON.parse(bodyResult.text);
+  } catch {
+    return Response.json({ message: 'Invalid JSON request body.' }, { status: 400 });
+  }
+
+  const parsedInput = EvaluateRequestSchema.safeParse(parsedJson);
+
+  if (!parsedInput.success) {
+    return Response.json({ message: 'Invalid evaluation request payload.' }, { status: 400 });
+  }
+
+  const input = parsedInput.data;
+
+  const requiredScope = input.mode === 'evaluate' ? 'cases:write' : 'cases:read';
+
+  if (actor.via === 'api_key' && !actor.scopes.includes(requiredScope)) {
+    return Response.json(
+      { message: `API key is missing required scope: ${requiredScope}.` },
+      { status: 403 },
+    );
+  }
+
+  const db = createDb(env.DB);
+
+  let caseData: HeuristicCaseInput;
+
+  let caseExhibits: HeuristicExhibitInput[];
+
+  let caseChallenges: HeuristicChallengeInput[] = [];
+
+  if (input.caseId) {
+    try {
+      await assertCaseReadable(db, input.caseId, actor);
+    } catch {
+      return Response.json({ message: 'Case not found.' }, { status: 404 });
+    }
+
+    const [row] = await db
+      .select({
+        id: cases.id,
+        title: cases.title,
+        oneLiner: cases.oneLiner,
+        targetPersona: cases.targetPersona,
+        category: cases.category,
+        bodyText: cases.bodyText,
+      })
+      .from(cases)
+      .where(eq(cases.id, input.caseId))
+      .limit(1);
+
+    if (!row) {
+      return Response.json({ message: 'Case not found.' }, { status: 404 });
+    }
+
+    const exhibitRows = await db
+      .select({
+        id: exhibits.id,
+        signalType: exhibits.signalType,
+        sourceUrl: exhibits.sourceUrl,
+        excerptText: exhibits.excerptText,
+        verificationStatus: exhibits.verificationStatus,
+      })
+      .from(exhibits)
+      .where(eq(exhibits.caseId, input.caseId));
+
+    const challengeRows = await db
+      .select({
+        id: challenges.id,
+        basis: challenges.basis,
+        riskCode: challenges.riskCode,
+        severity: challenges.severity,
+        rationale: challenges.rationale,
+        status: challenges.status,
+      })
+      .from(challenges)
+      .where(eq(challenges.caseId, input.caseId));
+
+    caseData = row;
+
+    caseExhibits = exhibitRows.map((exhibit) => ({
+      id: exhibit.id,
+      signalType: SignalTypeSchema.parse(exhibit.signalType),
+      sourceUrl: exhibit.sourceUrl,
+      excerptText: exhibit.excerptText,
+      verificationStatus: VerificationStatusSchema.parse(exhibit.verificationStatus),
+    }));
+
+    caseChallenges = challengeRows.map((challenge) => ({
+      id: challenge.id,
+      basis: ChallengeBasisSchema.parse(challenge.basis),
+      riskCode: challenge.riskCode,
+      severity: ChallengeSeveritySchema.parse(challenge.severity),
+      rationale: challenge.rationale,
+      status: ChallengeStatusSchema.parse(challenge.status),
+    }));
+  } else if (input.draft) {
+    caseData = {
+      title: input.draft.title,
+      oneLiner: input.draft.oneLiner,
+      targetPersona: input.draft.targetPersona,
+      category: input.draft.category,
+      bodyText: input.draft.bodyText,
+    };
+
+    caseExhibits = input.draft.exhibits ?? [];
+  } else {
+    return Response.json({ message: 'Either caseId or draft must be provided.' }, { status: 400 });
+  }
+
+  const byokApiKey = request.headers.get('x-ai-api-key');
+
+  const result = await runStructuredEvaluation({
+    mode: input.mode,
+    panelRole: input.panelRole,
+    caseData,
+    exhibits: caseExhibits,
+    challenges: caseChallenges,
+    prompt: input.prompt,
+    env,
+    db,
+    userId: actor.user.id,
+    byokApiKey,
+    modelFactory: opts?.modelFactory,
+  });
+
+  const stream = createUIMessageStream({
+    execute: ({ writer }) => {
+      const textId = 'docket-ai-text';
+
+      writer.write({ type: 'start' });
+
+      writer.write({
+        type: 'data-docket-evaluation',
+        id: 'eval-1',
+        data: {
+          mode: result.mode,
+          modelId: result.modelId,
+          degraded: result.degraded,
+          degradedReason: result.degradedReason,
+          apiKeySource: result.apiKeySource,
+          evaluation: result.evaluation,
+          nextExperiment: result.nextExperiment,
+          openuiSpec: result.openuiSpec,
+        },
+      });
+
+      writer.write({ type: 'text-start', id: textId });
+
+      for (const delta of chunkText(result.assistantText)) {
+        writer.write({ type: 'text-delta', id: textId, delta });
+      }
+
+      writer.write({ type: 'text-end', id: textId });
+
+      writer.write({ type: 'finish', finishReason: 'stop' });
+    },
+  });
+
+  const headers: Record<string, string> = {
+    'cache-control': 'no-store',
+    'x-docket-model-id': result.modelId,
+  };
+
+  if (result.degradedReason) {
+    headers['x-docket-degraded-reason'] = result.degradedReason;
+  }
+
+  return createUIMessageStreamResponse({
+    status: 200,
+    headers,
+    stream,
+  });
+}

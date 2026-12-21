@@ -1,97 +1,22 @@
 import {
-  EvaluationOutputSchema,
+  ChallengeBasisSchema,
+  ChallengeSeveritySchema,
+  ChallengeStatusSchema,
   type LifecycleState,
-  type PanelRole,
   PanelRoleSchema,
+  SignalTypeSchema,
+  VerificationStatusSchema,
   canTransitionCase,
   resolveNextStateAfterEvaluation,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { cases, evaluations, exhibits } from '../../db/schema.ts';
+import { cases, challenges, evaluations, exhibits } from '../../db/schema.ts';
+import { runStructuredEvaluation } from '../ai/evaluate.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, publicProcedure } from './context.ts';
-
-function buildDeterministicHeuristicEvaluation(input: {
-  panelRole: PanelRole;
-  verifiedExhibitIds: string[];
-  openCriticalEvidenceChallenges: number;
-}) {
-  const verifiedCount = input.verifiedExhibitIds.length;
-
-  const hasVerified = verifiedCount >= 1;
-
-  const hasCriticalChallenge = input.openCriticalEvidenceChallenges > 0;
-
-  const verdict = hasCriticalChallenge ? 'CHALLENGED' : hasVerified ? 'VIABLE' : 'NEEDS_EVIDENCE';
-
-  const evidenceStrength = Math.min(100, verifiedCount * 35);
-
-  const marketSignal = hasVerified ? 60 : 25;
-
-  const executionMoat = 45;
-
-  const survivalRisk = hasCriticalChallenge ? 75 : hasVerified ? 40 : 70;
-
-  const composite = Math.round(
-    (evidenceStrength + marketSignal + executionMoat + (100 - survivalRisk)) / 4,
-  );
-
-  const killCriteria = hasVerified
-    ? [
-        {
-          code: `${input.panelRole}_DISTRIBUTION_CHECK`,
-          severity: 'HIGH' as const,
-          statement: 'Verify repeatable organic acquisition before expanding implementation scope.',
-          status: 'OPEN' as const,
-        },
-      ]
-    : [
-        {
-          code: 'NO_VERIFIED_EXHIBIT',
-          severity: 'CRITICAL' as const,
-          statement: 'At least one external exhibit must be verified before advancing to VIABLE.',
-          status: 'OPEN' as const,
-        },
-      ];
-
-  const evidenceLedger = hasVerified
-    ? [
-        {
-          tier: 'INFERENCE' as const,
-          claim: `${verifiedCount} verified exhibit(s) anchor the initial problem claim.`,
-          linkedExhibitIds: input.verifiedExhibitIds,
-        },
-      ]
-    : [
-        {
-          tier: 'UNSUPPORTED' as const,
-          claim: 'No verified external exhibits are attached yet.',
-          linkedExhibitIds: [],
-        },
-      ];
-
-  return EvaluationOutputSchema.parse({
-    panelRole: input.panelRole,
-    verdict,
-    summary: hasCriticalChallenge
-      ? 'Heuristic triage flagged open critical evidence challenges requiring resolution.'
-      : hasVerified
-        ? 'Heuristic triage found verified external evidence with no open critical blockers.'
-        : 'Heuristic triage requires at least one verified external exhibit before promotion.',
-    scores: {
-      evidenceStrength,
-      marketSignal,
-      executionMoat,
-      survivalRisk,
-      composite,
-    },
-    killCriteria,
-    evidenceLedger,
-  });
-}
 
 export const evaluationsRouter = {
   listByCase: publicProcedure
@@ -119,13 +44,18 @@ export const evaluationsRouter = {
     .handler(async ({ input, context }) => {
       await enforceScopeAndRateLimit(context, {
         scope: 'cases:write',
-        action: 'eval:trigger',
-        limit: 10,
-        windowSeconds: 86_400,
       });
 
       const [caseRow] = await context.db
-        .select({ id: cases.id, lifecycleState: cases.lifecycleState })
+        .select({
+          id: cases.id,
+          title: cases.title,
+          oneLiner: cases.oneLiner,
+          targetPersona: cases.targetPersona,
+          category: cases.category,
+          bodyText: cases.bodyText,
+          lifecycleState: cases.lifecycleState,
+        })
         .from(cases)
         .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
         .limit(1);
@@ -134,22 +64,72 @@ export const evaluationsRouter = {
         throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
       }
 
-      const preAggregates = await recomputeCaseAggregates(context.db, input.caseId);
-
-      const verifiedExhibits = await context.db
-        .select({ id: exhibits.id })
+      const exhibitRows = await context.db
+        .select({
+          id: exhibits.id,
+          signalType: exhibits.signalType,
+          sourceUrl: exhibits.sourceUrl,
+          excerptText: exhibits.excerptText,
+          verificationStatus: exhibits.verificationStatus,
+        })
         .from(exhibits)
-        .where(and(eq(exhibits.caseId, input.caseId), eq(exhibits.verificationStatus, 'VERIFIED')));
+        .where(eq(exhibits.caseId, input.caseId));
 
-      const output = buildDeterministicHeuristicEvaluation({
+      const challengeRows = await context.db
+        .select({
+          id: challenges.id,
+          basis: challenges.basis,
+          riskCode: challenges.riskCode,
+          severity: challenges.severity,
+          rationale: challenges.rationale,
+          status: challenges.status,
+        })
+        .from(challenges)
+        .where(eq(challenges.caseId, input.caseId));
+
+      const byokApiKey = context.request.headers.get('x-ai-api-key');
+
+      const result = await runStructuredEvaluation({
+        mode: 'evaluate',
         panelRole: input.panelRole,
-        verifiedExhibitIds: verifiedExhibits.map((row) => row.id),
-        openCriticalEvidenceChallenges: preAggregates?.openCriticalEvidenceChallenges ?? 0,
+        caseData: {
+          id: caseRow.id,
+          title: caseRow.title,
+          oneLiner: caseRow.oneLiner,
+          targetPersona: caseRow.targetPersona,
+          category: caseRow.category,
+          bodyText: caseRow.bodyText,
+        },
+        exhibits: exhibitRows.map((exhibit) => ({
+          id: exhibit.id,
+          signalType: SignalTypeSchema.parse(exhibit.signalType),
+          sourceUrl: exhibit.sourceUrl,
+          excerptText: exhibit.excerptText,
+          verificationStatus: VerificationStatusSchema.parse(exhibit.verificationStatus),
+        })),
+        challenges: challengeRows.map((challenge) => ({
+          id: challenge.id,
+          basis: ChallengeBasisSchema.parse(challenge.basis),
+          riskCode: challenge.riskCode,
+          severity: ChallengeSeveritySchema.parse(challenge.severity),
+          rationale: challenge.rationale,
+          status: ChallengeStatusSchema.parse(challenge.status),
+        })),
+        env: context.env,
+        db: context.db,
+        userId: context.actor.user.id,
+        byokApiKey,
       });
+
+      const output = result.evaluation;
 
       const nowMs = Date.now();
 
-      const openuiSpec = `VerdictBanner(verdict="${output.verdict}", role="${output.panelRole}", composite=${output.scores.composite})`;
+      const openuiSpec = JSON.stringify({
+        version: result.openuiSpec.version,
+        blocks: result.openuiSpec.blocks,
+        openuiLang: result.openuiSpec.openuiLang,
+      });
 
       const [inserted] = await context.db
         .insert(evaluations)
@@ -157,7 +137,7 @@ export const evaluationsRouter = {
           id: `evl_${crypto.randomUUID()}`,
           caseId: input.caseId,
           panelRole: output.panelRole,
-          modelId: 'heuristic-stub-v1',
+          modelId: result.modelId,
           verdict: output.verdict,
           scoresJson: JSON.stringify(output.scores),
           killCriteriaJson: JSON.stringify(output.killCriteria),

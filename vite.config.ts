@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import landminesAll from '@interfere/landmines/configs/all.json' with { type: 'json' };
 import { defineConfig, type UserConfig } from 'vite-plus';
 
@@ -47,6 +48,11 @@ export default defineConfig({
         },
       },
       {
+        resolve: {
+          alias: {
+            '@': fileURLToPath(new URL('./apps/web/src', import.meta.url)),
+          },
+        },
         test: {
           name: 'web',
           environment: 'jsdom',
