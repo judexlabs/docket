@@ -1,0 +1,31 @@
+{
+  "name": "@judexlabs/docket-mcp",
+  "version": "0.1.0",
+  "description": "Local stdio MCP server connecting coding agents to Docket.",
+  "homepage": "https://docket.judexlabs.com",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/judexlabs/docket.git",
+    "directory": "packages/mcp"
+  },
+  "bin": {
+    "docket-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "vp pack && chmod 755 dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@judexlabs/docket-protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.6"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "docket",
+  "metadata": {
+    "description": "Evidence-backed product cases, structured challenges, and Kill Log research plugin for coding agents."
+  },
+  "owner": {
+    "name": "Judex Labs",
+    "url": "https://github.com/judexlabs/docket"
+  },
+  "plugins": [
+    {
+      "name": "docket",
+      "description": "Search the Docket Kill Log and community case archive, inspect evidence-backed dossiers, and file structured cases, exhibits, challenges, and precedents via Docket MCP.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Judex Labs",
+        "url": "https://github.com/judexlabs/docket"
+      },
+      "source": "./plugins/docket",
+      "category": "development",
+      "homepage": "https://github.com/judexlabs/docket",
+      "tags": ["docket", "kill-log", "ideas", "validation", "evidence", "mcp"]
+    }
+  ]
+}

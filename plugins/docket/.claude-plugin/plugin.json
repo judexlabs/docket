@@ -1,0 +1,13 @@
+{
+  "name": "docket",
+  "description": "Search the Docket Kill Log and community case archive, inspect evidence-backed dossiers, and file structured cases, exhibits, challenges, and precedents via Docket MCP.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Judex Labs",
+    "url": "https://github.com/judexlabs/docket"
+  },
+  "homepage": "https://github.com/judexlabs/docket",
+  "repository": "https://github.com/judexlabs/docket",
+  "license": "Apache-2.0",
+  "keywords": ["docket", "kill-log", "ideas", "validation", "evidence", "mcp"]
+}

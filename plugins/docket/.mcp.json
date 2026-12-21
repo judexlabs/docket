@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "docket": {
+      "command": "npx",
+      "args": ["-y", "@judexlabs/docket-mcp"],
+      "env": {
+        "DOCKET_API_URL": "https://docket.judexlabs.com"
+      }
+    }
+  }
+}

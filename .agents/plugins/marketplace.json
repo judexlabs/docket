@@ -1,0 +1,19 @@
+{
+  "name": "docket",
+  "interface": {
+    "displayName": "Docket"
+  },
+  "plugins": [
+    {
+      "name": "docket",
+      "source": {
+        "source": "local",
+        "path": "./plugins/docket"
+      },
+      "policy": {
+        "installation": "AVAILABLE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

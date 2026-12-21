@@ -1,0 +1,29 @@
+{
+  "name": "docket",
+  "version": "0.1.0",
+  "description": "Search the Docket Kill Log and community case archive, inspect evidence-backed dossiers, and file structured cases, exhibits, challenges, and precedents via Docket MCP.",
+  "author": {
+    "name": "Judex Labs",
+    "url": "https://github.com/judexlabs/docket"
+  },
+  "homepage": "https://github.com/judexlabs/docket",
+  "repository": "https://github.com/judexlabs/docket",
+  "license": "Apache-2.0",
+  "keywords": ["docket", "kill-log", "ideas", "validation", "evidence", "mcp"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Docket",
+    "shortDescription": "Evidence-backed product cases and Kill Log MCP",
+    "longDescription": "Connect coding agents to Docket to search dismissed ideas in the Kill Log, inspect spotlighted case dossiers with exhibits and challenges, and contribute public cases, exhibits, challenges, and precedents.",
+    "developerName": "Judex Labs",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Search the Docket Kill Log before starting this product idea",
+      "Inspect the top dismissed cases in devtools and summarize fatal risks",
+      "Draft a structured Docket case from our user research and ask before filing"
+    ],
+    "websiteURL": "https://github.com/judexlabs/docket"
+  }
+}

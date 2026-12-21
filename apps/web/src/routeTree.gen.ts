@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SubmitRouteImport } from './routes/submit'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as CasesSlugRouteImport } from './routes/cases/$slug'
 import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as ApiAiEvaluateRouteImport } from './routes/api/ai/evaluate'
@@ -31,6 +32,11 @@ const SignInRoute = SignInRouteImport.update({
 const SubmitRoute = SubmitRouteImport.update({
   id: '/submit',
   path: '/submit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CasesSlugRoute = CasesSlugRouteImport.update({
@@ -63,6 +69,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/sign-in': typeof SignInRoute
   '/submit': typeof SubmitRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
@@ -73,6 +80,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/sign-in': typeof SignInRoute
   '/submit': typeof SubmitRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
@@ -84,6 +92,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/sign-in': typeof SignInRoute
   '/submit': typeof SubmitRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
@@ -96,6 +105,7 @@ export interface FileRouteTypes {
     | '/'
     | '/sign-in'
     | '/submit'
+    | '/api/mcp'
     | '/cases/$slug'
     | '/settings/keys'
     | '/api/ai/evaluate'
@@ -106,6 +116,7 @@ export interface FileRouteTypes {
     | '/'
     | '/sign-in'
     | '/submit'
+    | '/api/mcp'
     | '/cases/$slug'
     | '/settings/keys'
     | '/api/ai/evaluate'
@@ -116,6 +127,7 @@ export interface FileRouteTypes {
     | '/'
     | '/sign-in'
     | '/submit'
+    | '/api/mcp'
     | '/cases/$slug'
     | '/settings/keys'
     | '/api/ai/evaluate'
@@ -127,6 +139,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SignInRoute: typeof SignInRoute
   SubmitRoute: typeof SubmitRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   CasesSlugRoute: typeof CasesSlugRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
   ApiAiEvaluateRoute: typeof ApiAiEvaluateRoute
@@ -155,6 +168,13 @@ declare module '@tanstack/react-router' {
       path: '/submit'
       fullPath: '/submit'
       preLoaderRoute: typeof SubmitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cases/$slug': {
@@ -199,6 +219,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SignInRoute: SignInRoute,
   SubmitRoute: SubmitRoute,
+  ApiMcpRoute: ApiMcpRoute,
   CasesSlugRoute: CasesSlugRoute,
   SettingsKeysRoute: SettingsKeysRoute,
   ApiAiEvaluateRoute: ApiAiEvaluateRoute,
