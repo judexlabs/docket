@@ -1,5 +1,5 @@
-import { Link } from '@tanstack/react-router';
-import { Monitor, Moon, Scale, Sun } from 'lucide-react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { KeyRound, LogOut, Menu, Monitor, Moon, Plus, Scale, Sun, User } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu.tsx';
+import { authClient } from '@/lib/auth-client.ts';
 
 type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -28,9 +29,7 @@ function resolveThemeClass(mode: ThemeMode) {
 }
 
 function applyTheme(mode: ThemeMode) {
-  const isDark = resolveThemeClass(mode);
-
-  document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.classList.toggle('dark', resolveThemeClass(mode));
 }
 
 function readStoredTheme() {
@@ -57,6 +56,10 @@ function writeStoredTheme(mode: ThemeMode) {
 
 export function SiteHeader() {
   const [theme, setTheme] = useState<ThemeMode>('system');
+
+  const navigate = useNavigate();
+
+  const { data: session } = authClient.useSession();
 
   useEffect(() => {
     const initial = readStoredTheme();
@@ -88,7 +91,15 @@ export function SiteHeader() {
     applyTheme(next);
   }
 
+  async function handleSignOut() {
+    await authClient.signOut();
+
+    await navigate({ to: '/' });
+  }
+
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+
+  const user = session?.user;
 
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-canvas/95 backdrop-blur-sm">
@@ -106,12 +117,69 @@ export function SiteHeader() {
               to="/"
               className="text-ink-muted transition-[color] hover:text-ink"
               activeProps={{ className: 'font-medium text-ink' }}
+              activeOptions={{ exact: true }}
             >
               Cases
             </Link>
+            <Link
+              to="/submit"
+              className="text-ink-muted transition-[color] hover:text-ink"
+              activeProps={{ className: 'font-medium text-ink' }}
+            >
+              Submit
+            </Link>
+            <Link
+              to="/settings/keys"
+              className="text-ink-muted transition-[color] hover:text-ink"
+              activeProps={{ className: 'font-medium text-ink' }}
+            >
+              API Keys
+            </Link>
           </nav>
         </div>
+
         <div className="flex items-center gap-2">
+          <Button asChild size="sm" variant="default" className="hidden sm:inline-flex">
+            <Link to="/submit">
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>File Case</span>
+            </Link>
+          </Button>
+
+          {user ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" className="hidden gap-1.5 sm:inline-flex">
+                  <User className="size-3.5 text-ink-muted" aria-hidden="true" />
+                  <span className="max-w-28 truncate">{user.name || user.email}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel className="truncate font-normal text-ink-muted">
+                  {user.email}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
+                  <KeyRound className="size-4" aria-hidden="true" />
+                  <span>API Keys</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate({ to: '/submit' })}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  <span>Submit Case</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={handleSignOut}>
+                  <LogOut className="size-4" aria-hidden="true" />
+                  <span>Sign out</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button asChild variant="outline" size="sm" className="hidden sm:inline-flex">
+              <Link to="/sign-in">Sign in</Link>
+            </Button>
+          )}
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="Theme preference">
@@ -133,6 +201,36 @@ export function SiteHeader() {
                 <Monitor className="size-4" aria-hidden="true" />
                 <span>System</span>
               </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Navigation menu"
+                className="sm:hidden"
+              >
+                <Menu className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => navigate({ to: '/' })}>Cases</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate({ to: '/submit' })}>
+                Submit Case
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
+                API Keys
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {user ? (
+                <DropdownMenuItem onSelect={handleSignOut}>Sign out</DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onSelect={() => navigate({ to: '/sign-in' })}>
+                  Sign in
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

@@ -10,6 +10,10 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as SubmitRouteImport } from './routes/submit'
+import { Route as CasesSlugRouteImport } from './routes/cases/$slug'
+import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as ApiAiEvaluateRouteImport } from './routes/api/ai/evaluate'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiRpcSplatRouteImport } from './routes/api/rpc/$'
@@ -17,6 +21,26 @@ import { Route as ApiRpcSplatRouteImport } from './routes/api/rpc/$'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SubmitRoute = SubmitRouteImport.update({
+  id: '/submit',
+  path: '/submit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CasesSlugRoute = CasesSlugRouteImport.update({
+  id: '/cases/$slug',
+  path: '/cases/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsKeysRoute = SettingsKeysRouteImport.update({
+  id: '/settings/keys',
+  path: '/settings/keys',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAiEvaluateRoute = ApiAiEvaluateRouteImport.update({
@@ -37,12 +61,20 @@ const ApiRpcSplatRoute = ApiRpcSplatRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/sign-in': typeof SignInRoute
+  '/submit': typeof SubmitRoute
+  '/cases/$slug': typeof CasesSlugRoute
+  '/settings/keys': typeof SettingsKeysRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/sign-in': typeof SignInRoute
+  '/submit': typeof SubmitRoute
+  '/cases/$slug': typeof CasesSlugRoute
+  '/settings/keys': typeof SettingsKeysRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
@@ -50,20 +82,53 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/sign-in': typeof SignInRoute
+  '/submit': typeof SubmitRoute
+  '/cases/$slug': typeof CasesSlugRoute
+  '/settings/keys': typeof SettingsKeysRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/ai/evaluate' | '/api/auth/$' | '/api/rpc/$'
+  fullPaths:
+    | '/'
+    | '/sign-in'
+    | '/submit'
+    | '/cases/$slug'
+    | '/settings/keys'
+    | '/api/ai/evaluate'
+    | '/api/auth/$'
+    | '/api/rpc/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/ai/evaluate' | '/api/auth/$' | '/api/rpc/$'
-  id: '__root__' | '/' | '/api/ai/evaluate' | '/api/auth/$' | '/api/rpc/$'
+  to:
+    | '/'
+    | '/sign-in'
+    | '/submit'
+    | '/cases/$slug'
+    | '/settings/keys'
+    | '/api/ai/evaluate'
+    | '/api/auth/$'
+    | '/api/rpc/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/sign-in'
+    | '/submit'
+    | '/cases/$slug'
+    | '/settings/keys'
+    | '/api/ai/evaluate'
+    | '/api/auth/$'
+    | '/api/rpc/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  SignInRoute: typeof SignInRoute
+  SubmitRoute: typeof SubmitRoute
+  CasesSlugRoute: typeof CasesSlugRoute
+  SettingsKeysRoute: typeof SettingsKeysRoute
   ApiAiEvaluateRoute: typeof ApiAiEvaluateRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiRpcSplatRoute: typeof ApiRpcSplatRoute
@@ -76,6 +141,34 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/submit': {
+      id: '/submit'
+      path: '/submit'
+      fullPath: '/submit'
+      preLoaderRoute: typeof SubmitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cases/$slug': {
+      id: '/cases/$slug'
+      path: '/cases/$slug'
+      fullPath: '/cases/$slug'
+      preLoaderRoute: typeof CasesSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/keys': {
+      id: '/settings/keys'
+      path: '/settings/keys'
+      fullPath: '/settings/keys'
+      preLoaderRoute: typeof SettingsKeysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/ai/evaluate': {
@@ -104,6 +197,10 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  SignInRoute: SignInRoute,
+  SubmitRoute: SubmitRoute,
+  CasesSlugRoute: CasesSlugRoute,
+  SettingsKeysRoute: SettingsKeysRoute,
   ApiAiEvaluateRoute: ApiAiEvaluateRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiRpcSplatRoute: ApiRpcSplatRoute,
