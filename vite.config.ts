@@ -24,6 +24,7 @@ export default defineConfig({
           allow: {
             'packages/protocol/src/index.ts': 58,
             'packages/protocol/src/schemas.ts': 42,
+            'apps/web/src/db/schema.ts': 18,
           },
         },
       ],

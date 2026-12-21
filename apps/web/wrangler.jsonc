@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "docket-web",
+  "main": "@tanstack/react-start/server-entry",
+  "compatibility_date": "2026-08-04",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true,
+    },
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "docket-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "./src/db/migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "EXHIBITS_BUCKET",
+      "bucket_name": "docket-exhibits",
+    },
+  ],
+  "browser": {
+    "binding": "BROWSER",
+  },
+  "workflows": [
+    {
+      "name": "exhibit-verification",
+      "binding": "EXHIBIT_WORKFLOW",
+      "class_name": "ExhibitVerificationWorkflow",
+    },
+  ],
+  "vars": {
+    "ENABLE_BROWSER_RUN": "false",
+    "MAX_DAILY_BROWSER_RUNS": "20",
+    "MAX_DAILY_WORKFLOW_RUNS": "200",
+    "MAX_DAILY_AI_EVALS": "50",
+    "MAX_DAILY_AI_COPILOT": "100",
+    "ENABLE_AI_EVALUATIONS": "true",
+    "ENABLE_SIGNUPS": "true",
+    "MAINTENANCE_READ_ONLY": "false",
+  },
+}
