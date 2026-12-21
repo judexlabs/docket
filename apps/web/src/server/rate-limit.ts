@@ -13,6 +13,7 @@ export type RateLimitAction =
   | 'ai:draft'
   | 'ai:copilot'
   | 'api_key:create'
+  | 'browser_run'
   | 'mcp:write';
 
 export interface RateLimitResult {

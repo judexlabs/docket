@@ -17,4 +17,6 @@ const worker: ExportedHandler<DocketEnv> = {
   },
 };
 
+export { ExhibitVerificationWorkflow } from './server/exhibit-workflow.ts';
+
 export default worker;
