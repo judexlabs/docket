@@ -4,6 +4,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { cases, comments } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
+import { assertCaseReadable } from './case-visibility.ts';
 import {
   enforceScopeAndRateLimit,
   mutationProcedure,
@@ -15,6 +16,8 @@ export const commentsRouter = {
   listByCase: publicProcedure
     .input(z.object({ caseId: z.string().min(1), limit: z.number().int().min(1).optional() }))
     .handler(async ({ input, context }) => {
+      await assertCaseReadable(context.db, input.caseId, context.actor);
+
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
 
       return context.db

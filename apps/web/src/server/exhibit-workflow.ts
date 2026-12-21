@@ -1,10 +1,8 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
-import { eq } from 'drizzle-orm';
 import { createDb } from '../db/index.ts';
-import { exhibits } from '../db/schema.ts';
-import { recomputeCaseAggregates } from './case-aggregates.ts';
 import type { DocketEnv } from './env.ts';
 import { verifyExhibitUrl } from './exhibit-fetcher.ts';
+import { persistExhibitVerificationResult } from './persist-exhibit.ts';
 
 export interface ExhibitVerificationParams {
   exhibitId: string;
@@ -43,7 +41,7 @@ export class ExhibitVerificationWorkflow extends WorkflowEntrypoint<
       },
     );
 
-    await step.do(
+    return step.do(
       'persist-verification',
       {
         retries: { limit: 1, delay: '2 seconds', backoff: 'constant' },
@@ -51,33 +49,12 @@ export class ExhibitVerificationWorkflow extends WorkflowEntrypoint<
       async () => {
         const db = createDb(this.env.DB);
 
-        const nowMs = Date.now();
-
-        await db
-          .update(exhibits)
-          .set({
-            verificationStatus: result.verificationStatus,
-            httpStatus: result.httpStatus,
-            snapshotSha256: result.snapshotSha256,
-            r2SnapshotKey: result.r2SnapshotKey,
-            verifiedAt: result.verificationStatus === 'VERIFIED' ? nowMs : null,
-          })
-          .where(eq(exhibits.id, exhibitId));
-
-        await recomputeCaseAggregates(db, caseId, nowMs);
-
-        return {
+        return persistExhibitVerificationResult(db, {
           exhibitId,
-          verificationStatus: result.verificationStatus,
-          source: result.source,
-        };
+          caseId,
+          result,
+        });
       },
     );
-
-    return {
-      exhibitId,
-      verificationStatus: result.verificationStatus,
-      source: result.source,
-    };
   }
 }

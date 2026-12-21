@@ -7,6 +7,7 @@ import { exhibitUrlCache } from '../db/schema.ts';
 import { getUtcDateKey, tryConsumeDailyBudget } from './budgets.ts';
 import type { DocketEnv } from './env.ts';
 import { verifyExhibitUrl } from './exhibit-fetcher.ts';
+import { persistExhibitVerificationResult } from './persist-exhibit.ts';
 import { createTestD1 } from './test-sqlite-d1.ts';
 
 function seedUser(sqlite: ReturnType<typeof createTestD1>['sqlite'], id = 'u_1') {
@@ -404,5 +405,222 @@ describe('verifyExhibitUrl', () => {
     expect(decoded.snapshotSha256).toBe(result.snapshotSha256);
     expect(typeof decoded.truncated).toBe('boolean');
     expect(decoded.excerpt.length).toBeGreaterThan(0);
+  });
+
+  it('does not cache transient 503 or 429 responses in exhibitUrlCache', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const url503 = 'https://example.com/transient-503';
+
+    const url429 = 'https://example.com/rate-limited-429';
+
+    await verifyExhibitUrl(url503, {
+      db,
+      env: makeEnv(d1),
+      fetchFn: async () => new Response('Service Unavailable', { status: 503 }),
+    });
+
+    await verifyExhibitUrl(url429, {
+      db,
+      env: makeEnv(d1),
+      fetchFn: async () => new Response('Too Many Requests', { status: 429 }),
+    });
+
+    const cachedRows = await db.select().from(exhibitUrlCache);
+
+    expect(cachedRows).toHaveLength(0);
+  });
+
+  it('gates browser runs at concurrency <= 2 and reports native Fetcher without renderText', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const nowMs = Date.UTC(2026, 11, 21, 17, 0, 0);
+
+    const nativeFetcher = {
+      async fetch() {
+        return new Response('native');
+      },
+    };
+
+    const unavailable = await verifyExhibitUrl('https://example.com/native-browser', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+      browser: nativeFetcher,
+      nowMs,
+      fetchFn: async () =>
+        new Response('<html><body>Short</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+
+    expect(unavailable.source).toBe('fetch');
+    expect(unavailable.degradedReason).toBe('BROWSER_ADAPTER_UNAVAILABLE');
+
+    let inFlight = 0;
+
+    let maxInFlight = 0;
+
+    let releaseRenders: () => void = () => {};
+
+    const gate = new Promise<void>((resolve) => {
+      releaseRenders = resolve;
+    });
+
+    let started = 0;
+
+    let notifyTwoStarted: () => void = () => {};
+
+    const twoStarted = new Promise<void>((resolve) => {
+      notifyTwoStarted = resolve;
+    });
+
+    const slowBrowser = {
+      async renderText() {
+        inFlight += 1;
+
+        maxInFlight = Math.max(maxInFlight, inFlight);
+
+        started += 1;
+
+        if (started === 2) {
+          notifyTwoStarted();
+        }
+
+        await gate;
+
+        inFlight -= 1;
+
+        return longText('Rendered slow page:', 250);
+      },
+    };
+
+    const makeCall = (suffix: string) =>
+      verifyExhibitUrl(`https://example.com/concurrent-${suffix}`, {
+        db,
+        env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+        browser: slowBrowser,
+        nowMs,
+        fetchFn: async () =>
+          new Response('<html><body>Tiny</body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          }),
+      });
+
+    const p1 = makeCall('1');
+
+    const p2 = makeCall('2');
+
+    await twoStarted;
+
+    const r3 = await makeCall('3');
+
+    releaseRenders();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(maxInFlight).toBe(2);
+    expect(r1.source).toBe('browser');
+    expect(r2.source).toBe('browser');
+    expect(r3.source).toBe('fetch');
+    expect(r3.degradedReason).toBe('BROWSER_CONCURRENCY_LIMIT');
+  });
+
+  it('preserves manual mod verdicts and original excerpt hash on blocked or error workflow runs', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    seedUser(sqlite, 'u_wf');
+
+    const db = createDb(d1);
+
+    const nowMs = Date.UTC(2026, 11, 21, 18, 0, 0);
+
+    sqlite
+      .prepare(
+        `INSERT INTO cases (
+           id, slug, author_id, title, one_liner, target_persona, category,
+           body_json, body_text, lifecycle_state, quality_tier, heat_score,
+           created_at, updated_at
+         ) VALUES ('c_wf', 'c-wf', 'u_wf', 'Workflow Guard Case', 'Guard against stale workflow writes.', 'Operators', 'ops', '{"type":"doc","content":[]}', 'body', 'FILED', 'UNVERIFIED', 0, ?, ?)`,
+      )
+      .run(nowMs, nowMs);
+
+    const originalHash = await sha256Hex('Submitted excerpt text');
+
+    sqlite
+      .prepare(
+        `INSERT INTO exhibits (
+           id, case_id, author_id, signal_type, source_url, excerpt_text,
+           snapshot_sha256, verification_status, captured_at, created_at
+         ) VALUES ('ex_manual', 'c_wf', 'u_wf', 'USER_COMPLAINT', 'https://example.com/a', 'Submitted excerpt text', ?, 'VERIFIED', ?, ?)`,
+      )
+      .run(originalHash, nowMs, nowMs);
+
+    sqlite
+      .prepare(
+        `INSERT INTO exhibits (
+           id, case_id, author_id, signal_type, source_url, excerpt_text,
+           snapshot_sha256, verification_status, captured_at, created_at
+         ) VALUES ('ex_err', 'c_wf', 'u_wf', 'USER_COMPLAINT', 'https://example.com/b', 'Submitted excerpt text', ?, 'PENDING', ?, ?)`,
+      )
+      .run(originalHash, nowMs, nowMs);
+
+    const emptyHash = await sha256Hex('');
+
+    const manualOutcome = await persistExhibitVerificationResult(db, {
+      exhibitId: 'ex_manual',
+      caseId: 'c_wf',
+      result: {
+        normalizedUrl: 'https://example.com/a',
+        normalizedUrlHash: await sha256Hex('https://example.com/a'),
+        httpStatus: 404,
+        snapshotSha256: emptyHash,
+        excerptText: '',
+        verificationStatus: 'UNVERIFIED',
+        r2SnapshotKey: null,
+        source: 'fetch',
+      },
+      nowMs: nowMs + 5000,
+    });
+
+    expect(manualOutcome.updated).toBe(false);
+
+    const manualRow = sqlite
+      .prepare('SELECT verification_status, snapshot_sha256 FROM exhibits WHERE id = ?')
+      .get('ex_manual') as { verification_status: string; snapshot_sha256: string };
+
+    expect(manualRow.verification_status).toBe('VERIFIED');
+    expect(manualRow.snapshot_sha256).toBe(originalHash);
+
+    const errorOutcome = await persistExhibitVerificationResult(db, {
+      exhibitId: 'ex_err',
+      caseId: 'c_wf',
+      result: {
+        normalizedUrl: 'https://example.com/b',
+        normalizedUrlHash: await sha256Hex('https://example.com/b'),
+        httpStatus: null,
+        snapshotSha256: emptyHash,
+        excerptText: '',
+        verificationStatus: 'UNVERIFIED',
+        r2SnapshotKey: null,
+        source: 'blocked',
+        degradedReason: 'Blocked redirect.',
+      },
+      nowMs: nowMs + 5000,
+    });
+
+    expect(errorOutcome.updated).toBe(true);
+
+    const errorRow = sqlite
+      .prepare('SELECT verification_status, snapshot_sha256 FROM exhibits WHERE id = ?')
+      .get('ex_err') as { verification_status: string; snapshot_sha256: string };
+
+    expect(errorRow.verification_status).toBe('UNVERIFIED');
+    expect(errorRow.snapshot_sha256).toBe(originalHash);
   });
 });

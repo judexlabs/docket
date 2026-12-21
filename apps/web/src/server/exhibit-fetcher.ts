@@ -27,6 +27,10 @@ const DEFAULT_MAX_DAILY_BROWSER_RUNS = 20;
 
 const PER_USER_BROWSER_RUNS_PER_DAY = 2;
 
+const MAX_CONCURRENT_BROWSER_RUNS = 2;
+
+let activeBrowserRuns = 0;
+
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export interface ExhibitBrowserAdapter {
@@ -227,7 +231,9 @@ export async function verifyExhibitUrl(
 
   const isSuccessStatus = httpStatus !== null && httpStatus >= 200 && httpStatus < 300;
 
-  const browserAdapter = resolveBrowserAdapter(deps.browser ?? deps.env.BROWSER);
+  const browserBinding = deps.browser ?? deps.env.BROWSER;
+
+  const browserAdapter = resolveBrowserAdapter(browserBinding);
 
   const browserEnabled = isFlagEnabled(deps.env.ENABLE_BROWSER_RUN, false);
 
@@ -235,54 +241,67 @@ export async function verifyExhibitUrl(
     source === 'fetch' &&
     isSuccessStatus &&
     extractedText.length < MIN_L1_TEXT_CHARS &&
-    browserEnabled &&
-    browserAdapter
+    browserEnabled
   ) {
-    const userAllowed = deps.userId
-      ? (
-          await consumeRateLimit(deps.db, {
-            userId: deps.userId,
-            action: 'browser_run',
-            limit: PER_USER_BROWSER_RUNS_PER_DAY,
-            windowSeconds: 86_400,
-            nowMs,
-          })
-        ).allowed
-      : true;
-
-    if (!userAllowed) {
-      degradedReason = 'User daily browser run limit reached; degraded to HTTP fetch.';
-    } else {
-      const maxDailyBrowserRuns = parsePositiveInt(
-        deps.env.MAX_DAILY_BROWSER_RUNS,
-        DEFAULT_MAX_DAILY_BROWSER_RUNS,
-      );
-
-      const budget = await tryConsumeDailyBudget(
-        deps.db,
-        'browser_run',
-        maxDailyBrowserRuns,
-        getUtcDateKey(new Date(nowMs)),
-      );
-
-      if (!budget.allowed) {
-        degradedReason = 'Global daily browser run budget exhausted; degraded to HTTP fetch.';
+    if (browserBinding !== undefined && browserBinding !== null && !browserAdapter) {
+      degradedReason = 'BROWSER_ADAPTER_UNAVAILABLE';
+    } else if (browserAdapter) {
+      if (activeBrowserRuns >= MAX_CONCURRENT_BROWSER_RUNS) {
+        degradedReason = 'BROWSER_CONCURRENCY_LIMIT';
       } else {
-        try {
-          const rendered = await browserAdapter.renderText(
-            finalUrl,
-            AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        const userAllowed = deps.userId
+          ? (
+              await consumeRateLimit(deps.db, {
+                userId: deps.userId,
+                action: 'browser_run',
+                limit: PER_USER_BROWSER_RUNS_PER_DAY,
+                windowSeconds: 86_400,
+                nowMs,
+              })
+            ).allowed
+          : true;
+
+        if (!userAllowed) {
+          degradedReason = 'User daily browser run limit reached; degraded to HTTP fetch.';
+        } else {
+          const maxDailyBrowserRuns = parsePositiveInt(
+            deps.env.MAX_DAILY_BROWSER_RUNS,
+            DEFAULT_MAX_DAILY_BROWSER_RUNS,
           );
 
-          const normalizedRendered = extractReadableTextFromHtml(rendered);
+          const budget = await tryConsumeDailyBudget(
+            deps.db,
+            'browser_run',
+            maxDailyBrowserRuns,
+            getUtcDateKey(new Date(nowMs)),
+          );
 
-          if (normalizedRendered.length > extractedText.length) {
-            extractedText = normalizedRendered;
+          if (!budget.allowed) {
+            degradedReason = 'Global daily browser run budget exhausted; degraded to HTTP fetch.';
+          } else if (activeBrowserRuns >= MAX_CONCURRENT_BROWSER_RUNS) {
+            degradedReason = 'BROWSER_CONCURRENCY_LIMIT';
+          } else {
+            activeBrowserRuns += 1;
 
-            source = 'browser';
+            try {
+              const rendered = await browserAdapter.renderText(
+                finalUrl,
+                AbortSignal.timeout(FETCH_TIMEOUT_MS),
+              );
+
+              const normalizedRendered = extractReadableTextFromHtml(rendered);
+
+              if (normalizedRendered.length > extractedText.length) {
+                extractedText = normalizedRendered;
+
+                source = 'browser';
+              }
+            } catch {
+              degradedReason = 'Browser run failed; degraded to HTTP fetch.';
+            } finally {
+              activeBrowserRuns = Math.max(0, activeBrowserRuns - 1);
+            }
           }
-        } catch {
-          degradedReason = 'Browser run failed; degraded to HTTP fetch.';
         }
       }
     }
@@ -319,7 +338,12 @@ export async function verifyExhibitUrl(
     r2SnapshotKey = candidateKey;
   }
 
-  if (source === 'fetch' || source === 'browser') {
+  const shouldCacheResponse =
+    (source === 'fetch' || source === 'browser') &&
+    httpStatus !== null &&
+    ((httpStatus >= 200 && httpStatus < 300) || httpStatus === 404 || httpStatus === 410);
+
+  if (shouldCacheResponse) {
     await deps.db
       .insert(exhibitUrlCache)
       .values({

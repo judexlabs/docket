@@ -17,12 +17,14 @@ export interface DocketRpcContext extends ResponseHeadersPluginContext {
 
 export const publicProcedure = os.$context<DocketRpcContext>();
 
-export const cachedPublicProcedure = publicProcedure.use(({ context, next }) => {
+export const cachedPublicProcedure = publicProcedure.use(async ({ context, next }) => {
+  const result = await next();
+
   if (!context.actor) {
     context.resHeaders?.set('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
   }
 
-  return next();
+  return result;
 });
 
 export const mutationProcedure = publicProcedure.use(({ context, next }) => {

@@ -10,7 +10,7 @@ import { ORPCError } from '@orpc/server';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { caseVotes, cases } from '../../db/schema.ts';
-import { recomputeCaseAggregates } from '../case-aggregates.ts';
+import { readCaseTransitionCounts, recomputeCaseAggregates } from '../case-aggregates.ts';
 import { casesReadProcedures } from './cases-read.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, requireModOrAdmin } from './context.ts';
 
@@ -100,7 +100,12 @@ export const casesRouter = {
       }),
     )
     .handler(async ({ input, context }) => {
-      await enforceScopeAndRateLimit(context, { scope: 'cases:write' });
+      await enforceScopeAndRateLimit(context, {
+        scope: 'cases:write',
+        action: 'case:transition',
+        limit: 30,
+        windowSeconds: 3600,
+      });
 
       const [caseRow] = await context.db
         .select()
@@ -124,18 +129,16 @@ export const casesRouter = {
         });
       }
 
-      const aggregates = await recomputeCaseAggregates(context.db, caseRow.id);
+      const currentState = caseRow.lifecycleState as LifecycleState;
 
-      const transition = canTransitionCase(
-        caseRow.lifecycleState as LifecycleState,
-        input.targetState,
-        {
-          actor: actorRole,
-          verifiedExhibitCount: aggregates?.verifiedExhibitCount ?? 0,
-          openCriticalEvidenceChallenges: aggregates?.openCriticalEvidenceChallenges ?? 0,
-          openCriticalKillCriteria: aggregates?.openCriticalKillCriteria ?? 0,
-        },
-      );
+      const counts = await readCaseTransitionCounts(context.db, caseRow.id);
+
+      const transition = canTransitionCase(currentState, input.targetState, {
+        actor: actorRole,
+        verifiedExhibitCount: counts.verifiedExhibitCount,
+        openCriticalEvidenceChallenges: counts.openCriticalEvidenceChallenges,
+        openCriticalKillCriteria: counts.openCriticalKillCriteria,
+      });
 
       if (!transition.allowed) {
         throw new ORPCError('FORBIDDEN', {
@@ -143,19 +146,34 @@ export const casesRouter = {
         });
       }
 
+      const nowMs = Date.now();
+
       const [updated] = await context.db
         .update(cases)
-        .set({ lifecycleState: input.targetState, updatedAt: Date.now() })
-        .where(eq(cases.id, caseRow.id))
+        .set({ lifecycleState: input.targetState, updatedAt: nowMs })
+        .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
         .returning();
 
-      return updated!;
+      if (!updated) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Case lifecycle state changed concurrently.',
+        });
+      }
+
+      await recomputeCaseAggregates(context.db, caseRow.id, nowMs);
+
+      return updated;
     }),
 
   dismiss: mutationProcedure
     .input(z.object({ caseId: z.string().min(1) }))
     .handler(async ({ input, context }) => {
-      await enforceScopeAndRateLimit(context, { scope: 'cases:write' });
+      await enforceScopeAndRateLimit(context, {
+        scope: 'cases:write',
+        action: 'case:transition',
+        limit: 30,
+        windowSeconds: 3600,
+      });
 
       const [caseRow] = await context.db
         .select()
@@ -179,13 +197,15 @@ export const casesRouter = {
         });
       }
 
-      const aggregates = await recomputeCaseAggregates(context.db, caseRow.id);
+      const currentState = caseRow.lifecycleState as LifecycleState;
 
-      const transition = canTransitionCase(caseRow.lifecycleState as LifecycleState, 'DISMISSED', {
+      const counts = await readCaseTransitionCounts(context.db, caseRow.id);
+
+      const transition = canTransitionCase(currentState, 'DISMISSED', {
         actor: actorRole,
-        verifiedExhibitCount: aggregates?.verifiedExhibitCount ?? 0,
-        openCriticalEvidenceChallenges: aggregates?.openCriticalEvidenceChallenges ?? 0,
-        openCriticalKillCriteria: aggregates?.openCriticalKillCriteria ?? 0,
+        verifiedExhibitCount: counts.verifiedExhibitCount,
+        openCriticalEvidenceChallenges: counts.openCriticalEvidenceChallenges,
+        openCriticalKillCriteria: counts.openCriticalKillCriteria,
       });
 
       if (!transition.allowed) {
@@ -194,19 +214,34 @@ export const casesRouter = {
         });
       }
 
+      const nowMs = Date.now();
+
       const [updated] = await context.db
         .update(cases)
-        .set({ lifecycleState: 'DISMISSED', updatedAt: Date.now() })
-        .where(eq(cases.id, caseRow.id))
+        .set({ lifecycleState: 'DISMISSED', updatedAt: nowMs })
+        .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
         .returning();
 
-      return updated!;
+      if (!updated) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Case lifecycle state changed concurrently.',
+        });
+      }
+
+      await recomputeCaseAggregates(context.db, caseRow.id, nowMs);
+
+      return updated;
     }),
 
   reopen: mutationProcedure
     .input(z.object({ caseId: z.string().min(1) }))
     .handler(async ({ input, context }) => {
-      await enforceScopeAndRateLimit(context, { scope: 'cases:write' });
+      await enforceScopeAndRateLimit(context, {
+        scope: 'cases:write',
+        action: 'case:transition',
+        limit: 30,
+        windowSeconds: 3600,
+      });
 
       const role = requireModOrAdmin(context.actor);
 
@@ -220,13 +255,15 @@ export const casesRouter = {
         throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
       }
 
-      const aggregates = await recomputeCaseAggregates(context.db, caseRow.id);
+      const currentState = caseRow.lifecycleState as LifecycleState;
 
-      const transition = canTransitionCase(caseRow.lifecycleState as LifecycleState, 'EXAMINING', {
+      const counts = await readCaseTransitionCounts(context.db, caseRow.id);
+
+      const transition = canTransitionCase(currentState, 'EXAMINING', {
         actor: role,
-        verifiedExhibitCount: aggregates?.verifiedExhibitCount ?? 0,
-        openCriticalEvidenceChallenges: aggregates?.openCriticalEvidenceChallenges ?? 0,
-        openCriticalKillCriteria: aggregates?.openCriticalKillCriteria ?? 0,
+        verifiedExhibitCount: counts.verifiedExhibitCount,
+        openCriticalEvidenceChallenges: counts.openCriticalEvidenceChallenges,
+        openCriticalKillCriteria: counts.openCriticalKillCriteria,
       });
 
       if (!transition.allowed) {
@@ -235,13 +272,23 @@ export const casesRouter = {
         });
       }
 
+      const nowMs = Date.now();
+
       const [updated] = await context.db
         .update(cases)
-        .set({ lifecycleState: 'EXAMINING', updatedAt: Date.now() })
-        .where(eq(cases.id, caseRow.id))
+        .set({ lifecycleState: 'EXAMINING', updatedAt: nowMs })
+        .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
         .returning();
 
-      return updated!;
+      if (!updated) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Case lifecycle state changed concurrently.',
+        });
+      }
+
+      await recomputeCaseAggregates(context.db, caseRow.id, nowMs);
+
+      return updated;
     }),
 
   hide: mutationProcedure

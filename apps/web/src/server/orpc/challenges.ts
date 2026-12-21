@@ -73,7 +73,7 @@ async function syncCaseStateAfterChallenge(
     await db
       .update(cases)
       .set({ lifecycleState: nextState, updatedAt: nowMs })
-      .where(eq(cases.id, caseId));
+      .where(and(eq(cases.id, caseId), eq(cases.lifecycleState, currentState)));
   }
 }
 
@@ -160,6 +160,18 @@ export const challengesRouter = {
               ? 'challenger'
               : 'author';
 
+      if (challengeActor === 'author') {
+        throw new ORPCError('FORBIDDEN', {
+          message: 'Only the challenger, a moderator, or an admin may mark a challenge ADDRESSED.',
+        });
+      }
+
+      if (challengeRow.status !== 'OPEN') {
+        throw new ORPCError('CONFLICT', {
+          message: `Challenge is already ${challengeRow.status}.`,
+        });
+      }
+
       const transition = canTransitionChallengeStatus(
         challengeRow.status as ChallengeStatus,
         'ADDRESSED',
@@ -177,12 +189,18 @@ export const challengesRouter = {
       const [updated] = await context.db
         .update(challenges)
         .set({ status: 'ADDRESSED' })
-        .where(eq(challenges.id, challengeRow.id))
+        .where(and(eq(challenges.id, challengeRow.id), eq(challenges.status, 'OPEN')))
         .returning();
+
+      if (!updated) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Challenge status changed concurrently.',
+        });
+      }
 
       await syncCaseStateAfterChallenge(context.db, challengeRow.caseId, nowMs);
 
-      return updated!;
+      return updated;
     }),
 
   confirmFatal: mutationProcedure
@@ -207,6 +225,19 @@ export const challengesRouter = {
             ? 'mod'
             : 'author';
 
+      if (challengeActor === 'author') {
+        throw new ORPCError('FORBIDDEN', {
+          message:
+            'Only moderators, admins, or the evaluation system may confirm a fatal challenge.',
+        });
+      }
+
+      if (challengeRow.status !== 'OPEN') {
+        throw new ORPCError('CONFLICT', {
+          message: `Challenge is already ${challengeRow.status}.`,
+        });
+      }
+
       const transition = canTransitionChallengeStatus(
         challengeRow.status as ChallengeStatus,
         'CONFIRMED_FATAL',
@@ -224,11 +255,17 @@ export const challengesRouter = {
       const [updated] = await context.db
         .update(challenges)
         .set({ status: 'CONFIRMED_FATAL' })
-        .where(eq(challenges.id, challengeRow.id))
+        .where(and(eq(challenges.id, challengeRow.id), eq(challenges.status, 'OPEN')))
         .returning();
+
+      if (!updated) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Challenge status changed concurrently.',
+        });
+      }
 
       await syncCaseStateAfterChallenge(context.db, challengeRow.caseId, nowMs);
 
-      return updated!;
+      return updated;
     }),
 };

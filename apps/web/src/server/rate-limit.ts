@@ -4,6 +4,7 @@ import { rateLimitBuckets } from '../db/schema.ts';
 
 export type RateLimitAction =
   | 'case:create'
+  | 'case:transition'
   | 'exhibit:add'
   | 'challenge:add'
   | 'comment:add'

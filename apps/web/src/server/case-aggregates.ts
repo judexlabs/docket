@@ -81,6 +81,39 @@ export interface CaseAggregates {
   voteScore: number;
 }
 
+export async function readCaseTransitionCounts(db: DocketDb, caseId: string) {
+  const [exhibitRows, challengeRows, evaluationRows] = await Promise.all([
+    db
+      .select({ verificationStatus: exhibits.verificationStatus })
+      .from(exhibits)
+      .where(eq(exhibits.caseId, caseId)),
+    db
+      .select({
+        basis: challenges.basis,
+        severity: challenges.severity,
+        status: challenges.status,
+      })
+      .from(challenges)
+      .where(eq(challenges.caseId, caseId)),
+    db
+      .select({
+        panelRole: evaluations.panelRole,
+        killCriteriaJson: evaluations.killCriteriaJson,
+      })
+      .from(evaluations)
+      .where(eq(evaluations.caseId, caseId))
+      .orderBy(asc(evaluations.createdAt)),
+  ]);
+
+  return {
+    verifiedExhibitCount: exhibitRows.filter((row) => row.verificationStatus === 'VERIFIED').length,
+    openCriticalEvidenceChallenges: challengeRows.filter(
+      (row) => row.basis === 'EVIDENCE' && row.severity === 'CRITICAL' && row.status === 'OPEN',
+    ).length,
+    openCriticalKillCriteria: countOpenCriticalKillCriteria(evaluationRows),
+  };
+}
+
 export async function recomputeCaseAggregates(db: DocketDb, caseId: string, nowMs = Date.now()) {
   const [caseRow] = await db
     .select({ id: cases.id, createdAt: cases.createdAt })
