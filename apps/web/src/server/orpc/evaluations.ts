@@ -44,6 +44,9 @@ export const evaluationsRouter = {
     .handler(async ({ input, context }) => {
       await enforceScopeAndRateLimit(context, {
         scope: 'cases:write',
+        action: 'eval:persist',
+        limit: 20,
+        windowSeconds: 86_400,
       });
 
       const [caseRow] = await context.db

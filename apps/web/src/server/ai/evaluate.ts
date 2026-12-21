@@ -9,7 +9,7 @@ import { Output, generateText } from 'ai';
 import { z } from 'zod';
 import type { DocketDb } from '../../db/index.ts';
 import { type DocketOpenUISpec, compileEvaluationToOpenUI } from '../../lib/openui-spec.ts';
-import { tryConsumeDailyBudget } from '../budgets.ts';
+import { getDailyBudgetUsed, tryConsumeDailyBudget } from '../budgets.ts';
 import { type DocketEnv, isFlagEnabled, parsePositiveInt } from '../env.ts';
 import { consumeRateLimit } from '../rate-limit.ts';
 import {
@@ -92,6 +92,7 @@ const NarrativePayloadSchema = z.object({
 function sanitizePromptInputs(input: RunStructuredEvaluationInput) {
   const exhibits = input.exhibits.slice(0, 12).map((exhibit) => ({
     ...exhibit,
+    id: stripInvisibleAndComments(exhibit.id).trim().slice(0, 120) || 'exhibit',
     sourceUrl: stripInvisibleAndComments(exhibit.sourceUrl).slice(0, 2048),
     excerptText: stripInvisibleAndComments(exhibit.excerptText).slice(0, 1200),
   }));
@@ -128,8 +129,26 @@ function groundEvidenceLedger(
 ) {
   const validExhibitIds = new Set(exhibits.map((exhibit) => exhibit.id));
 
+  const verifiedExhibitIds = new Set(
+    exhibits
+      .filter((exhibit) => exhibit.verificationStatus === 'VERIFIED')
+      .map((exhibit) => exhibit.id),
+  );
+
   const cleanedLedger = evaluation.evidenceLedger.map((entry) => {
     const filteredIds = entry.linkedExhibitIds.filter((id) => validExhibitIds.has(id));
+
+    if (entry.tier === 'VERIFIED_FACT') {
+      const hasVerifiedRef = filteredIds.some((id) => verifiedExhibitIds.has(id));
+
+      if (!hasVerifiedRef) {
+        return {
+          tier: filteredIds.length > 0 ? ('INFERENCE' as const) : ('UNSUPPORTED' as const),
+          claim: entry.claim,
+          linkedExhibitIds: filteredIds,
+        };
+      }
+    }
 
     if (entry.tier === 'INFERENCE' && filteredIds.length === 0) {
       return {
@@ -149,6 +168,18 @@ function groundEvidenceLedger(
     ...evaluation,
     evidenceLedger: cleanedLedger,
   });
+}
+
+function redactNextExperiment(
+  nextExperiment: NextExperimentSuggestion,
+  secrets: ReadonlyArray<string | null | undefined>,
+) {
+  return {
+    title: redactSecret(nextExperiment.title, secrets),
+    hypothesis: redactSecret(nextExperiment.hypothesis, secrets),
+    successMetric: redactSecret(nextExperiment.successMetric, secrets),
+    falsificationThreshold: redactSecret(nextExperiment.falsificationThreshold, secrets),
+  } satisfies NextExperimentSuggestion;
 }
 
 function buildSpotlitPrompt(input: {
@@ -174,7 +205,7 @@ function buildSpotlitPrompt(input: {
     `Exhibits (${input.exhibits.length}):`,
     ...input.exhibits.map(
       (exhibit) =>
-        `- id=${exhibit.id} status=${exhibit.verificationStatus} type=${exhibit.signalType}\n  url=${wrap(exhibit.sourceUrl)}\n  excerpt=${wrap(exhibit.excerptText)}`,
+        `- id=${wrap(exhibit.id)} status=${exhibit.verificationStatus} type=${exhibit.signalType}\n  url=${wrap(exhibit.sourceUrl)}\n  excerpt=${wrap(exhibit.excerptText)}`,
     ),
     `Challenges (${input.challenges.length}):`,
     ...input.challenges.map(
@@ -287,6 +318,8 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
 
   const normalizedByok = normalizeByokKey(input.byokApiKey);
 
+  const secretsToRedact = [normalizedByok, input.env.AI_API_KEY];
+
   const providerConfig = resolveAiProviderConfig(input.env, normalizedByok);
 
   if (!providerConfig.enabled) {
@@ -302,16 +335,16 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
       ? parsePositiveInt(input.env.MAX_DAILY_AI_EVALS, AI_LIMITS.maxDailyEvals)
       : parsePositiveInt(input.env.MAX_DAILY_AI_COPILOT, AI_LIMITS.maxDailyCopilot);
 
-    const budget = await tryConsumeDailyBudget(input.db, budgetResource, maxDaily);
+    const usedToday = await getDailyBudgetUsed(input.db, budgetResource);
 
-    if (!budget.allowed) {
+    if (usedToday >= maxDaily) {
       return fallback('DAILY_BUDGET_EXHAUSTED');
     }
 
     if (input.userId) {
       const rateLimit = await consumeRateLimit(input.db, {
         userId: input.userId,
-        action: isEvalMode ? 'eval:trigger' : input.mode === 'draft' ? 'ai:draft' : 'ai:copilot',
+        action: isEvalMode ? 'eval:trigger' : 'ai:copilot',
         limit: isEvalMode ? AI_LIMITS.userDailyEvals : AI_LIMITS.userDailyCopilot,
         windowSeconds: 86_400,
       });
@@ -319,6 +352,12 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
       if (!rateLimit.allowed) {
         return fallback('USER_DAILY_LIMIT');
       }
+    }
+
+    const budget = await tryConsumeDailyBudget(input.db, budgetResource, maxDaily);
+
+    if (!budget.allowed) {
+      return fallback('DAILY_BUDGET_EXHAUSTED');
     }
   }
 
@@ -357,23 +396,22 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
         EvaluationOutputSchema.parse({
           panelRole,
           verdict: parsed.verdict,
-          summary: redactSecret(parsed.summary, normalizedByok),
+          summary: redactSecret(parsed.summary, secretsToRedact),
           scores: parsed.scores,
-          killCriteria: parsed.killCriteria,
-          evidenceLedger: parsed.evidenceLedger,
+          killCriteria: parsed.killCriteria.map((item) => ({
+            ...item,
+            code: redactSecret(item.code, secretsToRedact),
+            statement: redactSecret(item.statement, secretsToRedact),
+          })),
+          evidenceLedger: parsed.evidenceLedger.map((entry) => ({
+            ...entry,
+            claim: redactSecret(entry.claim, secretsToRedact),
+          })),
         }),
         sanitized.exhibits,
       );
 
-      const nextExperiment: NextExperimentSuggestion = {
-        title: redactSecret(parsed.nextExperiment.title, normalizedByok),
-        hypothesis: redactSecret(parsed.nextExperiment.hypothesis, normalizedByok),
-        successMetric: redactSecret(parsed.nextExperiment.successMetric, normalizedByok),
-        falsificationThreshold: redactSecret(
-          parsed.nextExperiment.falsificationThreshold,
-          normalizedByok,
-        ),
-      };
+      const nextExperiment = redactNextExperiment(parsed.nextExperiment, secretsToRedact);
 
       const openuiSpec = compileEvaluationToOpenUI({
         panelRole,
@@ -398,7 +436,7 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
         assistantText: groundedEval.summary,
         nextExperiment,
         openuiSpec,
-      };
+      } satisfies EvaluationResult;
     }
 
     const generation = await generateText({
@@ -416,17 +454,9 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
       challenges: sanitized.challenges,
     });
 
-    const nextExperiment: NextExperimentSuggestion = {
-      title: redactSecret(generation.output.nextExperiment.title, normalizedByok),
-      hypothesis: redactSecret(generation.output.nextExperiment.hypothesis, normalizedByok),
-      successMetric: redactSecret(generation.output.nextExperiment.successMetric, normalizedByok),
-      falsificationThreshold: redactSecret(
-        generation.output.nextExperiment.falsificationThreshold,
-        normalizedByok,
-      ),
-    };
+    const nextExperiment = redactNextExperiment(generation.output.nextExperiment, secretsToRedact);
 
-    const assistantText = redactSecret(generation.output.reply, normalizedByok);
+    const assistantText = redactSecret(generation.output.reply, secretsToRedact);
 
     const openuiSpec = compileEvaluationToOpenUI({
       panelRole,
@@ -451,11 +481,11 @@ export async function runStructuredEvaluation(input: RunStructuredEvaluationInpu
       assistantText,
       nextExperiment,
       openuiSpec,
-    };
+    } satisfies EvaluationResult;
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : 'Unknown provider error';
 
-    const safeMessage = redactSecret(rawMessage, normalizedByok).slice(0, 200);
+    const safeMessage = redactSecret(rawMessage, secretsToRedact).slice(0, 200);
 
     const warnMessage = `[docket-ai] Falling back to heuristic evaluation: ${safeMessage}`;
 

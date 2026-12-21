@@ -14,6 +14,20 @@ export function getUtcDateKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
 }
 
+export async function getDailyBudgetUsed(
+  db: DocketDb,
+  resource: BudgetResource,
+  dateUtc = getUtcDateKey(),
+) {
+  const [existing] = await db
+    .select({ usedCount: dailyBudgets.usedCount })
+    .from(dailyBudgets)
+    .where(and(eq(dailyBudgets.dateUtc, dateUtc), eq(dailyBudgets.resource, resource)))
+    .limit(1);
+
+  return existing?.usedCount ?? 0;
+}
+
 export async function tryConsumeDailyBudget(
   db: DocketDb,
   resource: BudgetResource,

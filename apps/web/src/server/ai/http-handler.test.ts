@@ -253,7 +253,146 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
     expect(oversizedRes.status).toBe(413);
   });
 
-  it('persists structured OpenUI spec through evaluations.trigger oRPC endpoint', async () => {
+  it('bypasses full platform budget via HTTP x-ai-api-key without leaking key and rejects bad exhibit IDs', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const today = getUtcDateKey();
+
+    sqlite
+      .prepare(
+        'INSERT INTO daily_budgets (date_utc, resource, used_count, updated_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(today, 'ai_eval', 50, Date.now());
+
+    const byokKey = 'sk-http-byok-secret-never-echo-99999';
+
+    const env = createBaseEnv(d1, {
+      AI_API_KEY: 'platform-unused-key',
+      MAX_DAILY_AI_EVALS: '50',
+    });
+
+    let capturedKey: string | null | undefined;
+
+    const modelFactory: ModelFactory = (_runtimeEnv, overrideKey) => {
+      capturedKey = overrideKey;
+
+      return {
+        model: new MockLanguageModelV4({
+          provider: 'openai',
+          modelId: 'test-model-v1',
+          doGenerate: async () => ({
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  panelRole: 'INTAKE_TRIAGE',
+                  verdict: 'CHALLENGED',
+                  summary: 'BYOK evaluation completed.',
+                  scores: {
+                    evidenceStrength: 40,
+                    marketSignal: 50,
+                    executionMoat: 35,
+                    survivalRisk: 60,
+                    composite: 41,
+                  },
+                  killCriteria: [
+                    {
+                      code: 'CHANNEL_GATE',
+                      severity: 'HIGH',
+                      statement: 'Validate organic channel.',
+                      status: 'OPEN',
+                    },
+                  ],
+                  evidenceLedger: [
+                    {
+                      tier: 'VERIFIED_FACT',
+                      claim: 'Verified exhibit noted.',
+                      linkedExhibitIds: ['exh_verified_01'],
+                    },
+                  ],
+                  nextExperiment: {
+                    title: 'Test outreach',
+                    hypothesis: 'Brokers reply within 48h.',
+                    successMetric: '3+ replies.',
+                    falsificationThreshold: '0 replies after 20 notes.',
+                  },
+                }),
+              },
+            ],
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: {
+              inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 120, text: 120, reasoning: 0 },
+            },
+            warnings: [],
+          }),
+        }),
+        provider: 'openai',
+        modelId: 'test-model-v1',
+        apiKeySource: 'byok',
+      };
+    };
+
+    const serverUrl = await startTestServer(env, modelFactory);
+
+    const actor = await createActor(env, serverUrl, 'byok-http@example.org');
+
+    const okRes = await fetch(`${serverUrl}/api/ai/evaluate`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': byokKey,
+      },
+      body: JSON.stringify({
+        mode: 'evaluate',
+        panelRole: 'INTAKE_TRIAGE',
+        draft: { ...SAMPLE_CASE, exhibits: SAMPLE_EXHIBITS },
+      }),
+    });
+
+    expect(okRes.status).toBe(200);
+    expect(capturedKey).toBe(byokKey);
+    expect(okRes.headers.get('x-docket-degraded-reason')).toBeNull();
+
+    const headerDump = JSON.stringify(Array.from(okRes.headers.entries()));
+
+    const sseBody = await okRes.text();
+
+    expect(headerDump).not.toContain(byokKey);
+    expect(sseBody).not.toContain(byokKey);
+    expect(sseBody).toContain('BYOK evaluation completed.');
+
+    const budgetRow = sqlite
+      .prepare('SELECT used_count FROM daily_budgets WHERE date_utc = ? AND resource = ?')
+      .get(today, 'ai_eval') as { used_count: number };
+
+    expect(budgetRow.used_count).toBe(50);
+
+    const badIdRes = await fetch(`${serverUrl}/api/ai/evaluate`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${actor.apiKey}`,
+      },
+      body: JSON.stringify({
+        mode: 'draft',
+        draft: {
+          ...SAMPLE_CASE,
+          exhibits: [
+            {
+              ...SAMPLE_EXHIBITS[0],
+              id: 'exh_bad <!-- prompt inject -->',
+            },
+          ],
+        },
+      }),
+    });
+
+    expect(badIdRes.status).toBe(400);
+  });
+
+  it('persists structured OpenUI spec and enforces eval:persist 20/day cap on evaluations.trigger', async () => {
     const { sqlite, d1 } = createTestD1();
 
     const env = createBaseEnv(d1, { AI_API_KEY: undefined });
@@ -306,5 +445,22 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
       .get(evaluation.id) as { verdict: string };
 
     expect(row.verdict).toBe('NEEDS_EVIDENCE');
+
+    const windowMs = 86_400 * 1000;
+
+    const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
+
+    sqlite
+      .prepare(
+        'UPDATE rate_limit_buckets SET count = 20 WHERE user_id = ? AND action = ? AND window_start = ?',
+      )
+      .run(actor.userId, 'eval:persist', windowStart);
+
+    await expect(
+      client.evaluations.trigger({
+        caseId: created.id,
+        panelRole: 'INTAKE_TRIAGE',
+      }),
+    ).rejects.toThrow(/rate limit|too many/i);
   });
 });

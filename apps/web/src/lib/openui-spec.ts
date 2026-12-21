@@ -45,7 +45,7 @@ const ExhibitReferenceCardBlockSchema = z.object({
   type: z.literal('ExhibitReferenceCard'),
   id: z.string().min(1).max(120),
   signalType: SignalTypeSchema,
-  sourceUrl: z.string().min(1).max(2048),
+  sourceUrl: z.string().max(2048),
   excerptText: z.string().min(1).max(4000),
   verificationStatus: VerificationStatusSchema,
 });

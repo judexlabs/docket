@@ -26,7 +26,7 @@ import type { ResolvedAiModel } from './provider.ts';
 const MAX_BODY_BYTES = 32 * 1024;
 
 const DraftExhibitSchema = z.object({
-  id: z.string().min(1).max(120),
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,120}$/),
   signalType: SignalTypeSchema,
   sourceUrl: z.string().min(1).max(2048),
   excerptText: z.string().min(1).max(4000),

@@ -11,6 +11,7 @@ export type RateLimitAction =
   | 'precedent:add'
   | 'vote'
   | 'eval:trigger'
+  | 'eval:persist'
   | 'ai:draft'
   | 'ai:copilot'
   | 'api_key:create'

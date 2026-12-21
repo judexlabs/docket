@@ -54,14 +54,23 @@ export function normalizeByokKey(raw: string | null | undefined) {
   return cleaned;
 }
 
-export function redactSecret(text: string, secret?: string | null) {
-  const key = nonEmpty(secret);
+export function redactSecret(
+  text: string,
+  secret?: string | null | ReadonlyArray<string | null | undefined>,
+) {
+  const candidates = Array.isArray(secret) ? secret : [secret];
 
-  if (!key) {
-    return text;
+  let redacted = text;
+
+  for (const candidate of candidates) {
+    const key = nonEmpty(candidate);
+
+    if (key) {
+      redacted = redacted.replaceAll(key, '[REDACTED_KEY]');
+    }
   }
 
-  return text.replaceAll(key, '[REDACTED_KEY]');
+  return redacted;
 }
 
 function parseOptionalBaseUrl(raw: string | undefined) {
