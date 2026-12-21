@@ -18,6 +18,15 @@ export default defineConfig({
       typeCheck: true,
     },
     rules: {
+      'landmines/max-exports-per-module': [
+        'warn',
+        {
+          allow: {
+            'packages/protocol/src/index.ts': 58,
+            'packages/protocol/src/schemas.ts': 42,
+          },
+        },
+      ],
       'landmines/package-scripts': ['warn', { names: ['check'] }],
       'vite-plus/prefer-vite-plus-imports': 'error',
     },

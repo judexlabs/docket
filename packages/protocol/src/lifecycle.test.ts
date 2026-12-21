@@ -1,0 +1,214 @@
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  canTransitionCase,
+  canTransitionChallengeStatus,
+  resolveNextStateAfterChallenge,
+  resolveNextStateAfterEvaluation,
+  resolveNextStateAfterPrecedent,
+} from './lifecycle.ts';
+
+describe('lifecycle state machine', () => {
+  it('rejects author self-promotion from EXAMINING or CHALLENGED to VIABLE', () => {
+    expect(
+      canTransitionCase('EXAMINING', 'VIABLE', {
+        actor: 'author',
+        verifiedExhibitCount: 2,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canTransitionCase('CHALLENGED', 'VIABLE', {
+        actor: 'author',
+        verifiedExhibitCount: 2,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(false);
+  });
+
+  it('allows system promotion to VIABLE only with verified exhibit and no open critical evidence challenges', () => {
+    expect(
+      canTransitionCase('EXAMINING', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      canTransitionCase('EXAMINING', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: 0,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canTransitionCase('EXAMINING', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 1,
+      }).allowed,
+    ).toBe(false);
+  });
+
+  it('allows author voluntary dismissal from VIABLE and FILED', () => {
+    expect(
+      canTransitionCase('VIABLE', 'DISMISSED', {
+        actor: 'author',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      canTransitionCase('FILED', 'DISMISSED', {
+        actor: 'author',
+        verifiedExhibitCount: 0,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(true);
+  });
+
+  it('allows only mod or admin to reopen DISMISSED cases to EXAMINING', () => {
+    expect(
+      canTransitionCase('DISMISSED', 'EXAMINING', {
+        actor: 'mod',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      canTransitionCase('DISMISSED', 'EXAMINING', {
+        actor: 'admin',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      canTransitionCase('DISMISSED', 'EXAMINING', {
+        actor: 'author',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(false);
+  });
+
+  it('rejects non-finite numeric counts in case transition context', () => {
+    expect(
+      canTransitionCase('EXAMINING', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: Number.NaN,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canTransitionCase('CHALLENGED', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: Number.POSITIVE_INFINITY,
+      }).allowed,
+    ).toBe(false);
+  });
+
+  it('rejects case author resolving another user challenge to ADDRESSED, allows challenger and mod', () => {
+    expect(canTransitionChallengeStatus('OPEN', 'ADDRESSED', { actor: 'author' }).allowed).toBe(
+      false,
+    );
+
+    expect(canTransitionChallengeStatus('OPEN', 'ADDRESSED', { actor: 'challenger' }).allowed).toBe(
+      true,
+    );
+
+    expect(canTransitionChallengeStatus('OPEN', 'ADDRESSED', { actor: 'mod' }).allowed).toBe(true);
+
+    expect(
+      canTransitionChallengeStatus('OPEN', 'CONFIRMED_FATAL', { actor: 'challenger' }).allowed,
+    ).toBe(false);
+
+    expect(canTransitionChallengeStatus('OPEN', 'CONFIRMED_FATAL', { actor: 'mod' }).allowed).toBe(
+      true,
+    );
+  });
+
+  it('moves VIABLE to CHALLENGED only for EVIDENCE critical challenges, not HYPOTHESIS', () => {
+    expect(
+      resolveNextStateAfterChallenge(
+        'VIABLE',
+        [{ basis: 'HYPOTHESIS', severity: 'CRITICAL', status: 'OPEN' }],
+        1,
+      ),
+    ).toBe('VIABLE');
+
+    expect(
+      resolveNextStateAfterChallenge(
+        'VIABLE',
+        [{ basis: 'EVIDENCE', severity: 'CRITICAL', status: 'OPEN' }],
+        1,
+      ),
+    ).toBe('CHALLENGED');
+
+    expect(
+      resolveNextStateAfterChallenge(
+        'CHALLENGED',
+        [{ basis: 'EVIDENCE', severity: 'CRITICAL', status: 'ADDRESSED' }],
+        1,
+      ),
+    ).toBe('VIABLE');
+  });
+
+  it('resolves evaluation outcomes without bypassing verified exhibit gates', () => {
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'FILED',
+        verdict: 'VIABLE',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 0,
+      }),
+    ).toBe('VIABLE');
+
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'EXAMINING',
+        verdict: 'VIABLE',
+        verifiedExhibitCount: 0,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 0,
+      }),
+    ).toBe('EXAMINING');
+
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'EXAMINING',
+        verdict: 'FATAL_KILL',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 1,
+      }),
+    ).toBe('DISMISSED');
+
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'FILED',
+        verdict: 'NEEDS_EVIDENCE',
+        verifiedExhibitCount: 0,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 0,
+      }),
+    ).toBe('EXAMINING');
+  });
+
+  it('does not force PRECEDENT for IN_PROGRESS precedents, forces it for terminal outcomes', () => {
+    expect(resolveNextStateAfterPrecedent('VIABLE', 'IN_PROGRESS')).toBe('VIABLE');
+    expect(resolveNextStateAfterPrecedent('VIABLE', 'SHIPPED_ACTIVE')).toBe('PRECEDENT');
+    expect(resolveNextStateAfterPrecedent('CHALLENGED', 'SHIPPED_PIVOTED')).toBe('PRECEDENT');
+
+    expect(resolveNextStateAfterPrecedent('DISMISSED', 'SHUTDOWN_CONFIRMED_KILL')).toBe(
+      'PRECEDENT',
+    );
+  });
+});

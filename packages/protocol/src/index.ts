@@ -1,0 +1,63 @@
+export {
+  canTransitionCase,
+  canTransitionChallengeStatus,
+  resolveNextStateAfterChallenge,
+  resolveNextStateAfterEvaluation,
+  resolveNextStateAfterPrecedent,
+} from './lifecycle.ts';
+
+export { sanitizeTiptapDoc, stripInvisibleAndComments } from './sanitize.ts';
+
+export {
+  ApiKeyScopeSchema,
+  CaseExportSchema,
+  CaseInputSchema,
+  ChallengeBasisSchema,
+  ChallengeInputSchema,
+  ChallengeSeveritySchema,
+  ChallengeStatusSchema,
+  EvaluationOutputSchema,
+  EvaluationVerdictSchema,
+  EvidenceLedgerEntrySchema,
+  EvidenceLedgerTierSchema,
+  ExhibitInputSchema,
+  KillCriterionSchema,
+  LifecycleStateSchema,
+  PanelRoleSchema,
+  PrecedentInputSchema,
+  PrecedentOutcomeSchema,
+  QualityTierSchema,
+  ScoreDimensionsSchema,
+  SignalTypeSchema,
+  VerificationStatusSchema,
+} from './schemas.ts';
+
+export type {
+  ApiKeyScope,
+  CaseExport,
+  CaseInput,
+  ChallengeBasis,
+  ChallengeInput,
+  ChallengeSeverity,
+  ChallengeStatus,
+  EvaluationOutput,
+  EvaluationVerdict,
+  EvidenceLedgerEntry,
+  EvidenceLedgerTier,
+  ExhibitInput,
+  KillCriterion,
+  LifecycleState,
+  PanelRole,
+  PrecedentInput,
+  PrecedentOutcome,
+  QualityTier,
+  ScoreDimensions,
+  SignalType,
+  VerificationStatus,
+} from './schemas.ts';
+
+export { EPOCH_2026, computeCaseScores, computeHeatScore, computeQualityTier } from './scoring.ts';
+
+export { formatMcpCasePayload, spotlightUntrusted } from './spotlighting.ts';
+
+export { isPrivateOrReservedIp, sha256Hex, validateExhibitUrl } from './url-guard.ts';

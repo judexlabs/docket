@@ -1,0 +1,175 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vite-plus/test';
+import { CaseExportSchema, ChallengeInputSchema, EvidenceLedgerEntrySchema } from './schemas.ts';
+import { EPOCH_2026, computeCaseScores, computeHeatScore, computeQualityTier } from './scoring.ts';
+
+describe('scoring and evidence contracts', () => {
+  it('applies exact -1.92 offset when hasVerifiedExhibit is false and stays monotonic over time', () => {
+    const baseTime = EPOCH_2026 + 90_000;
+
+    const verified = computeHeatScore({
+      weightedPoints: 12,
+      hasVerifiedExhibit: true,
+      createdAtSec: baseTime,
+    });
+
+    const unverified = computeHeatScore({
+      weightedPoints: 12,
+      hasVerifiedExhibit: false,
+      createdAtSec: baseTime,
+    });
+
+    const newer = computeHeatScore({
+      weightedPoints: 12,
+      hasVerifiedExhibit: true,
+      createdAtSec: baseTime + 1,
+    });
+
+    expect(unverified - verified).toBeCloseTo(-1.92, 10);
+    expect(newer).toBeGreaterThan(verified);
+  });
+
+  it('guards non-finite numeric scoring inputs', () => {
+    const score = computeHeatScore({
+      weightedPoints: Number.NaN,
+      hasVerifiedExhibit: true,
+      createdAtSec: Number.POSITIVE_INFINITY,
+    });
+
+    expect(Number.isFinite(score)).toBe(true);
+    expect(score).toBe(0);
+  });
+
+  it('progresses quality tier from UNVERIFIED to PRECEDENT_BACKED', () => {
+    expect(
+      computeQualityTier({
+        verifiedExhibitCount: 0,
+        evaluationCount: 0,
+        evidenceChallengeCount: 0,
+        shippedOrShutdownPrecedentCount: 0,
+      }),
+    ).toBe('UNVERIFIED');
+
+    expect(
+      computeQualityTier({
+        verifiedExhibitCount: 1,
+        evaluationCount: 0,
+        evidenceChallengeCount: 0,
+        shippedOrShutdownPrecedentCount: 0,
+      }),
+    ).toBe('EVIDENCED');
+
+    expect(
+      computeQualityTier({
+        verifiedExhibitCount: 1,
+        evaluationCount: 1,
+        evidenceChallengeCount: 0,
+        shippedOrShutdownPrecedentCount: 0,
+      }),
+    ).toBe('STRESS_TESTED');
+
+    expect(
+      computeQualityTier({
+        verifiedExhibitCount: 1,
+        evaluationCount: 0,
+        evidenceChallengeCount: 1,
+        shippedOrShutdownPrecedentCount: 0,
+      }),
+    ).toBe('STRESS_TESTED');
+
+    expect(
+      computeQualityTier({
+        verifiedExhibitCount: 1,
+        evaluationCount: 1,
+        evidenceChallengeCount: 1,
+        shippedOrShutdownPrecedentCount: 1,
+      }),
+    ).toBe('PRECEDENT_BACKED');
+  });
+
+  it('rejects INFERENCE ledger entries and EVIDENCE challenges without linkedExhibitIds', () => {
+    expect(
+      EvidenceLedgerEntrySchema.safeParse({
+        tier: 'INFERENCE',
+        claim: 'Users will churn without ledger export support.',
+        linkedExhibitIds: [],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      EvidenceLedgerEntrySchema.safeParse({
+        tier: 'INFERENCE',
+        claim: 'Users will churn without ledger export support.',
+        linkedExhibitIds: ['exh_001'],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      ChallengeInputSchema.safeParse({
+        basis: 'EVIDENCE',
+        riskCode: 'SWITCHING_FRICTION',
+        severity: 'CRITICAL',
+        rationale: 'Switching away from existing accounting software is costly.',
+        linkedExhibitIds: [],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates the canonical sample-case.json fixture and matches its scores', () => {
+    const samplePath = resolve(import.meta.dirname, '../../../cases/2026/sample-case.json');
+    const raw: unknown = JSON.parse(readFileSync(samplePath, 'utf8'));
+    const parsed = CaseExportSchema.parse(raw);
+
+    const computed = computeCaseScores({
+      exhibits: parsed.exhibits,
+      challenges: parsed.challenges,
+      evaluations: parsed.evaluations,
+      precedents: parsed.precedents,
+      voteScore: parsed.voteScore,
+      createdAtSec: Date.parse(parsed.createdAt) / 1000,
+    });
+
+    expect(computed.qualityTier).toBe(parsed.qualityTier);
+    expect(computed.composite).toBe(parsed.scores.composite);
+    expect(computed.evidenceStrength).toBe(parsed.scores.evidenceStrength);
+    expect(computed.marketSignal).toBe(parsed.scores.marketSignal);
+    expect(computed.executionMoat).toBe(parsed.scores.executionMoat);
+    expect(computed.survivalRisk).toBe(parsed.scores.survivalRisk);
+    expect(computed.heatScore).toBeCloseTo(parsed.scores.heatScore, 6);
+  });
+
+  it('handles prototype-like panelRole keys safely during evaluation aggregation', () => {
+    const computed = computeCaseScores({
+      exhibits: [],
+      challenges: [],
+      evaluations: [
+        {
+          panelRole: 'INTAKE_TRIAGE',
+          scores: {
+            evidenceStrength: 50,
+            marketSignal: 60,
+            executionMoat: 40,
+            survivalRisk: 30,
+            composite: 55,
+          },
+        },
+        {
+          panelRole: 'constructor',
+          scores: {
+            evidenceStrength: 100,
+            marketSignal: 100,
+            executionMoat: 100,
+            survivalRisk: 0,
+            composite: 100,
+          },
+        },
+      ],
+      precedents: [],
+      voteScore: 0,
+      createdAtSec: EPOCH_2026,
+    });
+
+    expect(computed.composite).toBe(55);
+  });
+});
