@@ -293,9 +293,9 @@ describe('lifecycle state machine', () => {
                       actor: 'system',
                       verifiedExhibitCount,
                       openCriticalEvidenceChallenges,
+                      openCriticalKillCriteria,
                       hasFatalKillVerdict: verdict === 'FATAL_KILL',
-                      hasChallengedVerdict:
-                        verdict === 'CHALLENGED' || openCriticalKillCriteria > 0,
+                      hasChallengedVerdict: verdict === 'CHALLENGED',
                     });
 
               expect(
@@ -307,5 +307,63 @@ describe('lifecycle state machine', () => {
         }
       }
     }
+  });
+
+  it('validates openCriticalKillCriteria explicitly and rejects fractional transition counts', () => {
+    expect(
+      canTransitionCase('VIABLE', 'CHALLENGED', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 1,
+        hasChallengedVerdict: false,
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      canTransitionCase('VIABLE', 'CHALLENGED', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 0,
+        hasChallengedVerdict: false,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canTransitionCase('CHALLENGED', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 1,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canTransitionCase('EXAMINING', 'VIABLE', {
+        actor: 'system',
+        verifiedExhibitCount: 0.5,
+        openCriticalEvidenceChallenges: 0,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canTransitionCase('VIABLE', 'CHALLENGED', {
+        actor: 'system',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 0.5,
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'VIABLE',
+        verdict: 'VIABLE',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 0.5,
+      }),
+    ).toBe('VIABLE');
   });
 });

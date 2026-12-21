@@ -15,6 +15,7 @@ type CaseTransitionContext = {
   actor: CaseActor;
   verifiedExhibitCount: number;
   openCriticalEvidenceChallenges: number;
+  openCriticalKillCriteria?: number;
   hasFatalKillVerdict?: boolean;
   hasChallengedVerdict?: boolean;
   precedentOutcome?: PrecedentOutcome;
@@ -33,8 +34,12 @@ const TERMINAL_PRECEDENT_OUTCOMES = new Set<PrecedentOutcome>([
 
 const DISMISSIBLE_FROM = new Set<LifecycleState>(['FILED', 'EXAMINING', 'CHALLENGED', 'VIABLE']);
 
-function isNonNegativeFinite(value: number) {
-  return Number.isFinite(value) && value >= 0;
+function isNonNegativeInteger(value: number) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function normalizeNonNegativeInteger(value: number) {
+  return isNonNegativeInteger(value) ? value : 0;
 }
 
 function deny(reason: string) {
@@ -50,11 +55,14 @@ export function canTransitionCase(
   to: LifecycleState,
   ctx: CaseTransitionContext,
 ) {
+  const criticalKillCriteria = ctx.openCriticalKillCriteria ?? 0;
+
   if (
-    !isNonNegativeFinite(ctx.verifiedExhibitCount) ||
-    !isNonNegativeFinite(ctx.openCriticalEvidenceChallenges)
+    !isNonNegativeInteger(ctx.verifiedExhibitCount) ||
+    !isNonNegativeInteger(ctx.openCriticalEvidenceChallenges) ||
+    !isNonNegativeInteger(criticalKillCriteria)
   ) {
-    return deny('Transition context counts must be non-negative finite numbers.');
+    return deny('Transition context counts must be non-negative safe integers.');
   }
 
   if (from === to) {
@@ -113,8 +121,10 @@ export function canTransitionCase(
       return deny('At least one verified exhibit is required for VIABLE.');
     }
 
-    if (ctx.openCriticalEvidenceChallenges > 0) {
-      return deny('Open critical evidence challenges prevent promotion to VIABLE.');
+    if (ctx.openCriticalEvidenceChallenges > 0 || criticalKillCriteria > 0) {
+      return deny(
+        'Open critical evidence challenges or kill criteria prevent promotion to VIABLE.',
+      );
     }
 
     return allow();
@@ -141,9 +151,13 @@ export function canTransitionCase(
       return deny('Only the system may move a VIABLE case to CHALLENGED.');
     }
 
-    return ctx.openCriticalEvidenceChallenges >= 1 || ctx.hasChallengedVerdict === true
+    return ctx.openCriticalEvidenceChallenges >= 1 ||
+      criticalKillCriteria >= 1 ||
+      ctx.hasChallengedVerdict === true
       ? allow()
-      : deny('At least one open critical evidence challenge is required.');
+      : deny(
+          'At least one open critical evidence challenge, open critical kill criterion, or challenged verdict is required.',
+        );
   }
 
   if (from === 'CHALLENGED' && to === 'VIABLE') {
@@ -155,9 +169,9 @@ export function canTransitionCase(
       return deny('At least one verified exhibit is required for VIABLE.');
     }
 
-    return ctx.openCriticalEvidenceChallenges === 0
+    return ctx.openCriticalEvidenceChallenges === 0 && criticalKillCriteria === 0
       ? allow()
-      : deny('All critical evidence challenges must be addressed first.');
+      : deny('All critical evidence challenges and kill criteria must be addressed first.');
   }
 
   if (from === 'DISMISSED' && to === 'EXAMINING') {
@@ -210,17 +224,9 @@ export function resolveNextStateAfterEvaluation(input: {
     return currentState;
   }
 
-  const verifiedCount = isNonNegativeFinite(input.verifiedExhibitCount)
-    ? input.verifiedExhibitCount
-    : 0;
-
-  const criticalEvidenceCount = isNonNegativeFinite(input.openCriticalEvidenceChallenges)
-    ? input.openCriticalEvidenceChallenges
-    : 0;
-
-  const criticalKillCount = isNonNegativeFinite(input.openCriticalKillCriteria)
-    ? input.openCriticalKillCriteria
-    : 0;
+  const verifiedCount = normalizeNonNegativeInteger(input.verifiedExhibitCount);
+  const criticalEvidenceCount = normalizeNonNegativeInteger(input.openCriticalEvidenceChallenges);
+  const criticalKillCount = normalizeNonNegativeInteger(input.openCriticalKillCriteria);
 
   if (verdict === 'FATAL_KILL' && verifiedCount >= 1) {
     return 'DISMISSED' satisfies LifecycleState;
@@ -286,7 +292,7 @@ export function resolveNextStateAfterChallenge(
     (challenge) => challenge.status === 'OPEN' || challenge.status === 'CONFIRMED_FATAL',
   ).length;
 
-  const verifiedCount = isNonNegativeFinite(verifiedExhibitCount) ? verifiedExhibitCount : 0;
+  const verifiedCount = normalizeNonNegativeInteger(verifiedExhibitCount);
 
   if (fatalCriticalEvidenceCount > 0 && verifiedCount >= 1) {
     return 'DISMISSED' satisfies LifecycleState;
