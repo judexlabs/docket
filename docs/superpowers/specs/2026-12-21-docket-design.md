@@ -168,13 +168,13 @@ judexlabs/docket/
    - **L0 — 24 小时 D1 URL 缓存（`exhibitUrlCache`）**：先查规范化 URL 哈希；24 小时内命中直接复用结果与 SHA-256，`$0` 外部成本。
    - **L1 — 轻量 SSRF 守卫 HTTP `fetch`**：优先用 Worker `fetch` 提取 HTML/JSON 可见文本（覆盖绝大多数 GitHub Issue、文档、静态定价页等信号），几乎零边际成本。
    - **L2 — 预算门控 Cloudflare Browser Run（`env.BROWSER`）**：仅当同时满足以下条件时才升级启动无头浏览器：
-     1. 环境变量 `ENABLE_BROWSER_RUN=true`；
+     1. 环境变量 `ENABLE_BROWSER_RUN=true`（**默认 `"false"`**，适配 Free `$0/月` 安全冷启动；开启 Workers Paid `$5/月` 后切为 `"true"` 即可启用）；
      2. L1 `fetch` 返回 JS 空壳（清洗后有效文本 `< 200` 字符）；
-     3. 当日全局与用户级 Browser Run 预算未超限（默认全局 `MAX_DAILY_BROWSER_RUNS=60`、单用户 `2/天`、并发上限 `<= 2`——硬锁在 Workers Paid 每月 **10 小时 / 10 并发**包含额度内）。
-     - 达到上限或未绑定 `env.BROWSER`（如本地开发）时，优雅降级为 L1 `fetch` 结果或标记待人工核验，**绝不产生无上限超额账单**。
+     3. 当日全局与用户级 Browser Run 预算未超限（默认 `MAX_DAILY_BROWSER_RUNS=20` 适配 Free 每日 10 分钟体验额度；Workers Paid `$5/月` 建议调至 `60`，单用户 `2/天`、并发 `<= 2`——硬锁在包含额度内）。
+     - 达到上限、`ENABLE_BROWSER_RUN=false` 或未绑定 `env.BROWSER`（如本地开发）时，优雅降级为 L1 `fetch` 结果或标记待人工核验，**绝不产生无上限超额账单**。
    - **测试环境**：使用确定性 fixture stub，保证单元测试离线高速稳定。
 3. **Cloudflare Workflows & R2 配额约束**：
-   - `ExhibitVerificationWorkflow` 严格控制在 `<= 3` 步、`retries: { limit: 1 }`，并受 `MAX_DAILY_WORKFLOW_RUNS=500` 全局日上限控制（远低于 Workers Paid 每月 50 万步包含额度）。
+   - `ExhibitVerificationWorkflow` 严格控制在 `<= 3` 步、`retries: { limit: 1 }`，并受 **`MAX_DAILY_WORKFLOW_RUNS=200`** 默认全局日上限控制（Free 与 Workers Paid 均留足余量；Paid 档可按需上调至 `500`）。
    - 私有 R2 Bucket（`EXHIBITS_BUCKET`）仅存储规范化核验元数据与极短必要摘录 JSON（key：`exhibits/<caseId>/<exhibitId>/<sha256>.json`），单对象上限 **`<= 32 KB`**；**不公开镜像第三方受版权保护的完整网页**，遵循 `cases/LICENSE` 红线。
 4. **核验状态与评分权重**：
    - `VERIFIED`：`1.0x` 权重，解除零证物/未核验惩罚。
@@ -251,7 +251,7 @@ heatScore =
   - 通过环境变量 `AI_PROVIDER`、`AI_MODEL`、`AI_API_KEY` 与可选 `AI_BASE_URL`（无缝支持 OpenAI / Anthropic / Gemini / OpenRouter / Cloudflare AI Gateway）切换。
   - **无状态 BYOK 透传（`x-ai-api-key` 请求头）**：用户自带 API Key 绕过平台免费日限额，平台零 Token 成本；该请求头**绝不落库、绝不写入日志**。
   - **免费额度与硬熔断**：匿名访客**零 LLM 触发**（直接读取 D1 持久化并经边缘缓存的 `evaluations.openuiSpec`）；登录基础账号默认每日 `2` 次评议、`5` 次草案/追问；单次输出强制 `maxOutputTokens` 上限（评议 `1500`、草案/追问 `800`）。
-  - 当 `AI_API_KEY` 未配置、或全局当日达到 `MAX_DAILY_AI_EVALS`（默认 `100`）/ `MAX_DAILY_AI_COPILOT`（默认 `200`）时，优雅降级为本地确定性启发式生成器流式返回 OpenUI，并提示用户可传入 `x-ai-api-key` 继续调用实时模型。
+  - 当 `AI_API_KEY` 未配置、或全局当日达到 **`MAX_DAILY_AI_EVALS`（默认 `50`，Paid 档可调至 `100`）/ `MAX_DAILY_AI_COPILOT`（默认 `100`，Paid 档可调至 `200`）** 时，优雅降级为本地确定性启发式生成器流式返回 OpenUI，并提示用户可传入 `x-ai-api-key` 继续调用实时模型。
 
 ### 5.9 oRPC API、Remote/Local MCP、CLI 与多端插件
 
@@ -278,18 +278,21 @@ heatScore =
 
 ### 5.11 成本控制、Cloudflare 额度护栏与应急开关
 
-开源托管实例必须防止突发流量（如 Hacker News / Reddit 爆帖）或恶意脚本带来天价账单，整体运营目标锁定在**可控低成本硬封顶**：
+开源托管实例必须防止突发流量（如 Hacker News / Reddit 爆帖）或恶意脚本带来天价账单。系统支持**两档运行模式**，无需改代码，仅通过环境变量切换：
 
-| 资源层 | 底座额度参考（Workers Paid `$5/月`） | 硬护栏 / 封顶策略 |
+- **Cloudflare Free（`$0/月`）默认冷启动档（仓库默认配置）**：默认 `ENABLE_BROWSER_RUN="false"`、`MAX_DAILY_BROWSER_RUNS=20`、`MAX_DAILY_WORKFLOW_RUNS=200`、`MAX_DAILY_AI_EVALS=50`、`MAX_DAILY_AI_COPILOT=100`，配合纯 `fetch` + 24h 缓存与启发式/BYOK AI，零固定订阅成本即可上线验证。
+- **Workers Paid（`$5/月`）正式运营档**：开启 `$5/月` 订阅后，将 `ENABLE_BROWSER_RUN="true"`、`MAX_DAILY_BROWSER_RUNS=60`、`MAX_DAILY_WORKFLOW_RUNS=500`、`MAX_DAILY_AI_EVALS=100`、`MAX_DAILY_AI_COPILOT=200` 即可平滑扩容，仍硬锁在包含额度与受控预算上限内。
+
+| 资源层 | Free 默认 / Paid 包含额度参考 | 硬护栏 / 封顶策略 |
 | :--- | :--- | :--- |
-| Workers / 静态资源 | 1000 万请求 / 3000 万 CPU ms | 匿名只读页（`/`、`/cases/$slug`）与只读 API/MCP 返回 `Cache-Control: public, s-maxage=30, stale-while-revalidate=120` 并配合 Workers Cache |
-| D1 数据库 | 250 亿行读 / 5000 万行写 / 5 GB | 全库查询强制走索引 + `LIMIT <= 50` + **FTS5** 全文索引，**严禁**全表 `LIKE '%...%'` 扫描 |
-| R2 对象存储 | 10 GB / 零出站流量费 | 仅存规范化核验元数据与短摘录（单对象 `<= 32 KB`），不镜像完整第三方网页 |
-| Workflows | 50 万步 / 月 | 每条核验流程 `<= 3` 步、`retries: { limit: 1 }`，全局默认 `MAX_DAILY_WORKFLOW_RUNS=500` |
-| Browser Run | 10 小时 / 10 并发 / 月 | Fetch-First + 24h 缓存前置；全局 `MAX_DAILY_BROWSER_RUNS=60`、单用户 `2/天`、并发 `<= 2` |
-| AI 推理（外部 / Gateway） | 按实际 Token 计费（Turnstile / AI Gateway 免费） | 默认全局 `MAX_DAILY_AI_EVALS=100`、`MAX_DAILY_AI_COPILOT=200`；超限自动降级启发式流并提示 BYOK（`x-ai-api-key`） |
+| Workers / 静态资源 | Free 日限额 / Paid `$5/月` 含 1000 万请求与 3000 万 CPU ms | 匿名只读页（`/`、`/cases/$slug`）与只读 API/MCP 返回 `Cache-Control: public, s-maxage=30, stale-while-revalidate=120` 并配合 Workers Cache |
+| D1 数据库 | Free 免费额度 / Paid 含 250 亿行读、5000 万行写、5 GB | 全库查询强制走索引 + `LIMIT <= 50` + **FTS5** 全文索引，**严禁**全表 `LIKE '%...%'` 扫描 |
+| R2 对象存储 | 含 10 GB / 零出站流量费 | 仅存规范化核验元数据与短摘录（单对象 `<= 32 KB`），不镜像完整第三方网页 |
+| Workflows | Free 体验额度 / Paid 含 50 万步/月 | 每条核验流程 `<= 3` 步、`retries: { limit: 1 }`；默认 `MAX_DAILY_WORKFLOW_RUNS=200`（Paid 可调至 `500`） |
+| Browser Run | Free 10 分钟/天 / Paid 含 10 小时 & 10 并发/月 | Fetch-First + 24h 缓存前置；默认 `ENABLE_BROWSER_RUN="false"`（Free 测试可设 `MAX_DAILY_BROWSER_RUNS=20`，Paid 建议 `60`），单用户 `2/天`、并发 `<= 2` |
+| AI 推理（外部 / Gateway） | 按实际 Token 计费（Turnstile / AI Gateway 免费） | 默认全局 `MAX_DAILY_AI_EVALS=50`、`MAX_DAILY_AI_COPILOT=100`（Paid 可调至 `100` / `200`）；超限自动降级启发式流并提示 BYOK（`x-ai-api-key`） |
 
-- **基础预算目标**：Cloudflare Workers Paid `$5/月` 基础套餐 + 硬封顶免费 AI 预算（默认总成本目标控制在 **`$10–$30/月` 封顶**）。
+- **基础预算目标**：默认 **`$0/月`（Free）** 启动；升级 **Workers Paid `$5/月`** 后加硬封顶免费 AI 预算，总成本目标仍严格可控（无账单失控风险）。
 - **边缘反滥用**：生产环境在 `/sign-up`、`/sign-in`、`/submit`、`/api/ai/*` 启用 Cloudflare Turnstile 与 WAF 速率限制规则。
 - **5 秒应急熔断开关（环境变量）**：
   - `ENABLE_AI_EVALUATIONS`（关闭后立即全站降级启发式 OpenUI）
