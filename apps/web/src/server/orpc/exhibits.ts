@@ -5,9 +5,9 @@ import {
   validateExhibitUrl,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { cases, exhibits } from '../../db/schema.ts';
+import { exhibits } from '../../db/schema.ts';
 import { tryConsumeDailyBudget } from '../budgets.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { parsePositiveInt } from '../env.ts';
@@ -59,15 +59,7 @@ export const exhibitsRouter = {
         windowSeconds: 3600,
       });
 
-      const [caseRow] = await context.db
-        .select({ id: cases.id })
-        .from(cases)
-        .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
-        .limit(1);
-
-      if (!caseRow) {
-        throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
-      }
+      await assertCaseReadable(context.db, input.caseId, context.actor);
 
       const checkedUrl = validateExhibitUrl(input.sourceUrl);
 

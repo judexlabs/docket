@@ -176,9 +176,9 @@ function stripControlAndInvisibleChars(text: string) {
 
 export function stripInvisibleAndComments(text: string) {
   const normalized = text.replaceAll('\r\n', '\n');
-  const withoutComments = stripHtmlCommentsLinear(normalized);
+  const withoutInvisible = stripControlAndInvisibleChars(normalized);
 
-  return stripControlAndInvisibleChars(withoutComments);
+  return stripHtmlCommentsLinear(withoutInvisible);
 }
 
 function sanitizeHref(raw: unknown) {

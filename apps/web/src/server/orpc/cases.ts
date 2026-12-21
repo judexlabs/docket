@@ -11,6 +11,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { caseVotes, cases } from '../../db/schema.ts';
 import { readCaseTransitionCounts, recomputeCaseAggregates } from '../case-aggregates.ts';
+import { assertCaseReadable } from './case-visibility.ts';
 import { casesReadProcedures } from './cases-read.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, requireModOrAdmin } from './context.ts';
 
@@ -328,15 +329,7 @@ export const casesRouter = {
         windowSeconds: 60,
       });
 
-      const [caseRow] = await context.db
-        .select({ id: cases.id })
-        .from(cases)
-        .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
-        .limit(1);
-
-      if (!caseRow) {
-        throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
-      }
+      await assertCaseReadable(context.db, input.caseId, context.actor);
 
       const nowMs = Date.now();
 

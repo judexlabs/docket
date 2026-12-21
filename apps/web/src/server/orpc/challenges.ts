@@ -10,10 +10,11 @@ import {
   stripInvisibleAndComments,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { cases, challenges, exhibits } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
+import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure } from './context.ts';
 
 async function syncCaseStateAfterChallenge(
@@ -88,15 +89,7 @@ export const challengesRouter = {
         windowSeconds: 3600,
       });
 
-      const [caseRow] = await context.db
-        .select({ id: cases.id })
-        .from(cases)
-        .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
-        .limit(1);
-
-      if (!caseRow) {
-        throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
-      }
+      await assertCaseReadable(context.db, input.caseId, context.actor);
 
       const uniqueExhibitIds = [...new Set(input.linkedExhibitIds)];
 

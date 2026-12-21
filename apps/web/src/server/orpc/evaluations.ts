@@ -49,6 +49,8 @@ export const evaluationsRouter = {
         windowSeconds: 86_400,
       });
 
+      await assertCaseReadable(context.db, input.caseId, context.actor);
+
       const [caseRow] = await context.db
         .select({
           id: cases.id,

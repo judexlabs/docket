@@ -12,7 +12,7 @@ import { createUIMessageStream, createUIMessageStreamResponse } from 'ai';
 import { z } from 'zod';
 import { createDb } from '../../db/index.ts';
 import { cases, challenges, exhibits } from '../../db/schema.ts';
-import { resolveAuthActor } from '../auth-context.ts';
+import { resolveAuthActorDetailed } from '../auth-context.ts';
 import type { DocketEnv } from '../env.ts';
 import { assertCaseReadable } from '../orpc/case-visibility.ts';
 import { runStructuredEvaluation } from './evaluate.ts';
@@ -163,7 +163,13 @@ export async function handleAiEvaluateRequest(
     );
   }
 
-  const actor = await resolveAuthActor(request, env, ctx);
+  const authResult = await resolveAuthActorDetailed(request, env, ctx);
+
+  if (authResult.banned) {
+    return Response.json({ message: 'Account is banned.' }, { status: 403 });
+  }
+
+  const { actor } = authResult;
 
   if (!actor) {
     return Response.json({ message: 'Authentication required for AI execution.' }, { status: 401 });

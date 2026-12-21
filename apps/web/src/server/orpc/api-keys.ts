@@ -8,6 +8,12 @@ import { enforceScopeAndRateLimit, mutationProcedure, publicProcedure } from './
 
 export const apiKeysRouter = {
   list: publicProcedure.input(z.object({}).default({})).handler(async ({ context }) => {
+    if (context.banned) {
+      throw new ORPCError('FORBIDDEN', {
+        message: 'Account is banned.',
+      });
+    }
+
     if (!context.actor) {
       throw new ORPCError('UNAUTHORIZED', {
         message: 'Authentication is required to list API keys.',

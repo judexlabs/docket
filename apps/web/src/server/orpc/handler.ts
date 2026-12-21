@@ -2,7 +2,7 @@ import type { ExecutionContext } from '@cloudflare/workers-types';
 import { RPCHandler } from '@orpc/server/fetch';
 import { ResponseHeadersPlugin } from '@orpc/server/plugins';
 import { createDb } from '../../db/index.ts';
-import { resolveAuthActor } from '../auth-context.ts';
+import { resolveAuthActorDetailed } from '../auth-context.ts';
 import type { DocketEnv } from '../env.ts';
 import { appRouter } from './router.ts';
 
@@ -58,7 +58,7 @@ export async function handleRpcRequest(request: Request, env: DocketEnv, ctx?: E
     );
   }
 
-  const actor = await resolveAuthActor(request, env, ctx);
+  const authResult = await resolveAuthActorDetailed(request, env, ctx);
 
   const db = createDb(env.DB);
 
@@ -68,7 +68,9 @@ export async function handleRpcRequest(request: Request, env: DocketEnv, ctx?: E
       request,
       env,
       db,
-      actor,
+      actor: authResult.actor,
+      hasCredentials: authResult.hasCredentials,
+      banned: authResult.banned,
       ctx,
     },
   });

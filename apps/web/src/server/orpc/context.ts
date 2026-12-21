@@ -12,6 +12,8 @@ export interface DocketRpcContext extends ResponseHeadersPluginContext {
   env: DocketEnv;
   db: DocketDb;
   actor: AuthActor | null;
+  hasCredentials?: boolean;
+  banned?: boolean;
   ctx?: ExecutionContext;
 }
 
@@ -20,8 +22,10 @@ export const publicProcedure = os.$context<DocketRpcContext>();
 export const cachedPublicProcedure = publicProcedure.use(async ({ context, next }) => {
   const result = await next();
 
-  if (!context.actor) {
+  if (!context.actor && !context.hasCredentials) {
     context.resHeaders?.set('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
+  } else {
+    context.resHeaders?.set('Cache-Control', 'private, no-store');
   }
 
   return result;
@@ -31,6 +35,12 @@ export const mutationProcedure = publicProcedure.use(({ context, next }) => {
   if (isFlagEnabled(context.env.MAINTENANCE_READ_ONLY, false)) {
     throw new ORPCError('SERVICE_UNAVAILABLE', {
       message: 'Docket is currently in read-only maintenance mode.',
+    });
+  }
+
+  if (context.banned) {
+    throw new ORPCError('FORBIDDEN', {
+      message: 'Account is banned.',
     });
   }
 

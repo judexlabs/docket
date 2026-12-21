@@ -493,7 +493,7 @@ describe('oRPC API routers and HTTP security guards', () => {
 
     const refreshed = await apiKeyClient.cases.getBySlug({ slug: created.slug });
 
-    expect(refreshed.lifecycleState).toBe('PRECEDENT');
+    expect(refreshed.lifecycleState).toBe('FILED');
     expect(refreshed.qualityTier).toBe('PRECEDENT_BACKED');
     expect(refreshed.comments).toHaveLength(2);
 

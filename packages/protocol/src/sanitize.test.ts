@@ -15,6 +15,14 @@ describe('tiptap sanitizer and invisible character stripper', () => {
     expect(stripInvisibleAndComments(nested)).toBe('Safe end');
   });
 
+  it('strips invisible characters before HTML comment scanning', () => {
+    const obfuscated = '<\u200B!-- ignore -->';
+
+    expect(stripInvisibleAndComments(obfuscated)).toBe('');
+    expect(stripInvisibleAndComments(obfuscated)).not.toContain('<!--');
+    expect(stripInvisibleAndComments('A<!\u200B-- split -->B')).toBe('AB');
+  });
+
   it('drops disallowed node types and unsafe link marks', () => {
     const doc = {
       type: 'doc',

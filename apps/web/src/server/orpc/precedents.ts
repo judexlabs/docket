@@ -39,6 +39,8 @@ export const precedentsRouter = {
         windowSeconds: 3600,
       });
 
+      await assertCaseReadable(context.db, input.caseId, context.actor);
+
       const [caseRow] = await context.db
         .select({ id: cases.id, lifecycleState: cases.lifecycleState })
         .from(cases)
@@ -68,24 +70,28 @@ export const precedentsRouter = {
 
       const aggregates = await recomputeCaseAggregates(context.db, input.caseId, nowMs);
 
-      const currentState = caseRow.lifecycleState as LifecycleState;
+      const isModOrAdmin = context.actor.user.role === 'mod' || context.actor.user.role === 'admin';
 
-      const nextState = resolveNextStateAfterPrecedent(currentState, input.outcome);
+      if (isModOrAdmin) {
+        const currentState = caseRow.lifecycleState as LifecycleState;
 
-      if (nextState !== currentState && aggregates) {
-        const transition = canTransitionCase(currentState, nextState, {
-          actor: 'system',
-          verifiedExhibitCount: aggregates.verifiedExhibitCount,
-          openCriticalEvidenceChallenges: aggregates.openCriticalEvidenceChallenges,
-          openCriticalKillCriteria: aggregates.openCriticalKillCriteria,
-          precedentOutcome: input.outcome,
-        });
+        const nextState = resolveNextStateAfterPrecedent(currentState, input.outcome);
 
-        if (transition.allowed) {
-          await context.db
-            .update(cases)
-            .set({ lifecycleState: nextState, updatedAt: nowMs })
-            .where(and(eq(cases.id, input.caseId), eq(cases.lifecycleState, currentState)));
+        if (nextState !== currentState && aggregates) {
+          const transition = canTransitionCase(currentState, nextState, {
+            actor: 'system',
+            verifiedExhibitCount: aggregates.verifiedExhibitCount,
+            openCriticalEvidenceChallenges: aggregates.openCriticalEvidenceChallenges,
+            openCriticalKillCriteria: aggregates.openCriticalKillCriteria,
+            precedentOutcome: input.outcome,
+          });
+
+          if (transition.allowed) {
+            await context.db
+              .update(cases)
+              .set({ lifecycleState: nextState, updatedAt: nowMs })
+              .where(and(eq(cases.id, input.caseId), eq(cases.lifecycleState, currentState)));
+          }
         }
       }
 

@@ -2,7 +2,7 @@ import { sanitizeTiptapDoc } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { cases, comments } from '../../db/schema.ts';
+import { comments } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import {
@@ -50,15 +50,7 @@ export const commentsRouter = {
         windowSeconds: 3600,
       });
 
-      const [caseRow] = await context.db
-        .select({ id: cases.id })
-        .from(cases)
-        .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
-        .limit(1);
-
-      if (!caseRow) {
-        throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
-      }
+      await assertCaseReadable(context.db, input.caseId, context.actor);
 
       if (input.parentId) {
         const [parent] = await context.db
