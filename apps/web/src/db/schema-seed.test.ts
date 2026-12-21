@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -17,16 +17,22 @@ import * as schema from './schema.ts';
 import { buildSeedSql } from './seed-sql.ts';
 import { buildSeedData } from './seed.ts';
 
-const MIGRATION_PATH = resolve(import.meta.dirname, 'migrations/0000_init.sql');
+const MIGRATIONS_DIR = resolve(import.meta.dirname, 'migrations');
 
 function createMigratedDatabase() {
   const db = new DatabaseSync(':memory:');
 
   db.exec('PRAGMA foreign_keys = ON;');
 
-  const sql = readFileSync(MIGRATION_PATH, 'utf8');
+  const files = readdirSync(MIGRATIONS_DIR)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
 
-  db.exec(sql);
+  for (const file of files) {
+    const sql = readFileSync(resolve(MIGRATIONS_DIR, file), 'utf8');
+
+    db.exec(sql);
+  }
 
   return db;
 }
@@ -38,6 +44,7 @@ describe('schema exports', () => {
     expect(schema.account).toBeDefined();
     expect(schema.verification).toBeDefined();
     expect(schema.apikey).toBeDefined();
+    expect(schema.rateLimit).toBeDefined();
     expect(schema.rateLimitBuckets).toBeDefined();
     expect(schema.dailyBudgets).toBeDefined();
     expect(schema.exhibitUrlCache).toBeDefined();
@@ -286,6 +293,13 @@ describe('0000_init.sql migration', () => {
     expect(countRow('precedents')).toBe(seed.precedents.length);
     expect(countRow('case_votes')).toBe(seed.caseVotes.length);
     expect(countRow('reputation_events')).toBe(seed.reputationEvents.length);
+    expect(countRow('rate_limit')).toBe(0);
+
+    const apiKeyIndexes = db.prepare(`PRAGMA index_list('apikey')`).all() as Array<{
+      name: string;
+    }>;
+
+    expect(apiKeyIndexes.map((idx) => idx.name)).toContain('apikey_config_id_idx');
 
     const matches = db
       .prepare(
