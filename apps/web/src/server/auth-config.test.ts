@@ -1,7 +1,10 @@
 // @vitest-environment node
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { ExecutionContext } from '@cloudflare/workers-types';
 import { describe, expect, it } from 'vite-plus/test';
 import { createAuth } from '../lib/auth.ts';
+import { clearOidcDiscoveryCache, fetchOidcDiscovery } from '../lib/oidc-discovery.ts';
 import { resolveAuthActor } from './auth-context.ts';
 import { type DocketEnv, getPublicAuthConfig, getSafeRedirectPath } from './env.ts';
 import { getExecutionContext, runWithExecutionContext } from './execution-context.ts';
@@ -63,13 +66,17 @@ describe('createAuth configuration', () => {
     const partial = createAuth(
       createBaseEnv(d1, {
         GITHUB_CLIENT_ID: 'gh-id-only',
+        TURNSTILE_SECRET_KEY: 'ts-secret-only',
         OIDC_ISSUER_URL: 'https://sso.example.org',
         OIDC_CLIENT_ID: 'oidc-id-only',
       }),
     );
 
+    const partialPluginIds = (partial.options.plugins ?? []).map((p) => p.id);
+
     expect(partial.options.socialProviders?.github).toBeUndefined();
-    expect((partial.options.plugins ?? []).map((p) => p.id)).not.toContain('generic-oauth');
+    expect(partialPluginIds).not.toContain('captcha');
+    expect(partialPluginIds).not.toContain('generic-oauth');
 
     const fullEnv = createBaseEnv(d1, {
       GITHUB_CLIENT_ID: 'gh-client-id',
@@ -156,13 +163,19 @@ describe('createAuth configuration', () => {
     const auth = createAuth(
       createBaseEnv(d1, {
         ENABLE_SIGNUPS: 'false',
+        TURNSTILE_SITE_KEY: 'ts-site-key',
+        TURNSTILE_SECRET_KEY: 'ts-secret-key',
         GITHUB_CLIENT_ID: 'gh-id',
         GITHUB_CLIENT_SECRET: 'gh-secret',
         OIDC_ISSUER_URL: 'https://sso.example.org/.well-known/openid-configuration',
         OIDC_CLIENT_ID: 'oidc-id',
         OIDC_CLIENT_SECRET: 'oidc-secret',
       }),
+      undefined,
+      { includeOidc: true },
     );
+
+    clearOidcDiscoveryCache();
 
     expect(auth.options.emailAndPassword?.disableSignUp).toBe(true);
     expect(auth.options.socialProviders?.github?.disableSignUp).toBe(true);
@@ -190,6 +203,151 @@ describe('createAuth configuration', () => {
     );
 
     expect(res.status).toBe(403);
+  });
+
+  it('skips OIDC discovery on resolveAuthActor and caches/bounds real discovery fetches', async () => {
+    const { d1 } = createTestD1();
+
+    let discoveryHits = 0;
+
+    let issuerOrigin = '';
+
+    const server = createServer((req, res) => {
+      if (req.url === '/.well-known/openid-configuration') {
+        discoveryHits += 1;
+
+        res.writeHead(200, { 'content-type': 'application/json' });
+
+        res.end(
+          JSON.stringify({
+            issuer: issuerOrigin,
+            authorization_endpoint: `${issuerOrigin}/authorize`,
+            token_endpoint: `${issuerOrigin}/token`,
+            userinfo_endpoint: `${issuerOrigin}/userinfo`,
+            jwks_uri: `${issuerOrigin}/jwks`,
+            id_token_signing_alg_values_supported: ['RS256'],
+          }),
+        );
+
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+
+    const address = server.address() as AddressInfo;
+
+    issuerOrigin = `http://127.0.0.1:${address.port}`;
+
+    try {
+      clearOidcDiscoveryCache();
+
+      const env = createBaseEnv(d1, {
+        OIDC_ISSUER_URL: issuerOrigin,
+        OIDC_CLIENT_ID: 'oidc-client-id',
+        OIDC_CLIENT_SECRET: 'oidc-client-secret',
+      });
+
+      const auth = createAuth(env, undefined, { includeOidc: false });
+
+      const signUpRes = await auth.handler(
+        new Request('http://localhost:3000/api/auth/sign-up/email', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'nodiscovery@example.org',
+            password: 'strong-password-12345',
+            name: 'No Discovery',
+          }),
+        }),
+      );
+
+      expect(signUpRes.status).toBe(200);
+
+      const cookie = (signUpRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+
+      const signUpBody = (await signUpRes.json()) as { user: { id: string } };
+
+      const apiKey = await auth.api.createApiKey({
+        body: { name: 'no-discovery-key', userId: signUpBody.user.id },
+      });
+
+      const anonActor = await resolveAuthActor(new Request('http://localhost:3000/api/rpc'), env);
+
+      const cookieActor = await resolveAuthActor(
+        new Request('http://localhost:3000/api/rpc', { headers: { cookie } }),
+        env,
+      );
+
+      const keyActor = await resolveAuthActor(
+        new Request('http://localhost:3000/api/mcp', {
+          headers: { 'x-api-key': apiKey.key },
+        }),
+        env,
+      );
+
+      expect(anonActor).toBeNull();
+      expect(cookieActor?.via).toBe('session');
+      expect(keyActor?.via).toBe('api_key');
+      expect(discoveryHits).toBe(0);
+
+      const oidcAuthFirst = createAuth(env, undefined, { includeOidc: true });
+
+      const oidcCtxFirst = await oidcAuthFirst.$context;
+
+      expect(oidcCtxFirst.socialProviders.some((p) => p.id === 'oidc')).toBe(true);
+
+      const hitsAfterFirstInit = discoveryHits;
+
+      expect(hitsAfterFirstInit).toBeGreaterThanOrEqual(1);
+
+      const oidcAuthSecond = createAuth(env, undefined, { includeOidc: true });
+
+      const oidcCtxSecond = await oidcAuthSecond.$context;
+
+      expect(oidcCtxSecond.socialProviders.some((p) => p.id === 'oidc')).toBe(true);
+      expect(discoveryHits).toBe(hitsAfterFirstInit);
+    } finally {
+      clearOidcDiscoveryCache();
+
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+
+    const abortedSignals: boolean[] = [];
+
+    const badDoc = await fetchOidcDiscovery(
+      'https://sso.example.org/.well-known/openid-configuration',
+      {
+        timeoutMs: 25,
+        fetchFn: (async (_input, init) => {
+          abortedSignals.push(init?.signal instanceof AbortSignal);
+
+          return Response.json({ issuer: 'http://insecure.example.org' });
+        }) as typeof fetch,
+      },
+    );
+
+    expect(badDoc).toBeNull();
+    expect(abortedSignals).toEqual([true]);
+
+    const timedOut = await fetchOidcDiscovery(
+      'https://sso.example.org/.well-known/openid-configuration',
+      {
+        timeoutMs: 20,
+        fetchFn: ((_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          })) as typeof fetch,
+      },
+    );
+
+    expect(timedOut).toBeNull();
   });
 
   it('prevents self-assigned roles/reputation, bootstraps admin email, and blocks banned users', async () => {
@@ -237,25 +395,46 @@ describe('createAuth configuration', () => {
     expect(normalRow.reputation_score).toBe(0);
     expect(normalRow.handle.length).toBeGreaterThanOrEqual(3);
 
-    const adminRes = await auth.handler(
+    const unverifiedAdminAttempt = await auth.handler(
       new Request('http://localhost:3000/api/auth/sign-up/email', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           email: 'admin@example.org',
           password: 'strong-password-12345',
-          name: 'Site Admin',
+          name: 'Unverified Admin Attempt',
+          emailVerified: true,
         }),
       }),
     );
 
-    expect(adminRes.status).toBe(200);
+    expect(unverifiedAdminAttempt.status).toBe(200);
 
-    const adminRow = sqlite
-      .prepare('SELECT role FROM user WHERE email = ?')
-      .get('admin@example.org') as { role: string };
+    const unverifiedAdminRow = sqlite
+      .prepare('SELECT role, email_verified FROM user WHERE email = ?')
+      .get('admin@example.org') as { role: string; email_verified: number };
 
-    expect(adminRow.role).toBe('admin');
+    expect(unverifiedAdminRow.email_verified).toBe(0);
+    expect(unverifiedAdminRow.role).toBe('user');
+
+    sqlite.prepare('DELETE FROM user WHERE email = ?').run('admin@example.org');
+
+    const ctx = await auth.$context;
+
+    const verifiedAdmin = await ctx.internalAdapter.createUser(
+      {
+        email: 'admin@example.org',
+        name: 'Verified Admin',
+        emailVerified: true,
+      },
+      { method: 'oauth' },
+    );
+
+    const verifiedAdminRow = sqlite
+      .prepare('SELECT role FROM user WHERE id = ?')
+      .get(verifiedAdmin.id) as { role: string };
+
+    expect(verifiedAdminRow.role).toBe('admin');
 
     const memberCookie = (normalRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
 
@@ -330,6 +509,27 @@ describe('createAuth configuration', () => {
     );
 
     expect(bannedSignIn.status).toBe(403);
+
+    const bannedKeyCreate = await auth.handler(
+      new Request('http://localhost:3000/api/auth/api-key/create', {
+        method: 'POST',
+        headers: {
+          cookie: memberCookie,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ name: 'should-fail' }),
+      }),
+    );
+
+    const bannedKeyList = await auth.handler(
+      new Request('http://localhost:3000/api/auth/api-key/list', {
+        method: 'GET',
+        headers: { cookie: memberCookie },
+      }),
+    );
+
+    expect(bannedKeyCreate.status).toBe(403);
+    expect(bannedKeyList.status).toBe(403);
   });
 });
 

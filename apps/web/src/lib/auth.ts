@@ -3,14 +3,14 @@ import type { ExecutionContext } from '@cloudflare/workers-types';
 import type { ApiKeyScope } from '@judexlabs/docket-protocol';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { captcha } from 'better-auth/plugins/captcha';
-import { genericOAuth } from 'better-auth/plugins/generic-oauth';
 import { tanstackStartCookies } from 'better-auth/tanstack-start';
 import { eq } from 'drizzle-orm';
 import { createDb } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 import { type DocketEnv, isFlagEnabled } from '../server/env.ts';
+import { createCachedOidcPlugin } from './oidc-discovery.ts';
 
 export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   'cases:read',
@@ -18,6 +18,11 @@ export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   'mcp:read',
   'mcp:write',
 ];
+
+export interface CreateAuthOptions {
+  includeOidc?: boolean;
+  oidcDiscoveryTimeoutMs?: number;
+}
 
 function nonEmpty(value: string | undefined) {
   if (typeof value !== 'string') {
@@ -113,7 +118,33 @@ async function resolveUniqueHandle(
   return `${base.slice(0, 17)}-${crypto.randomUUID().slice(0, 6)}`;
 }
 
-export function createAuth(env: DocketEnv, ctx?: ExecutionContext) {
+function createTurnstilePlugin(secretKey: string, signupsEnabled: boolean) {
+  const plugin = captcha({
+    provider: 'cloudflare-turnstile' as const,
+    secretKey,
+  });
+
+  return {
+    ...plugin,
+    onRequest: async (
+      request: Request,
+      ctx: Parameters<NonNullable<typeof plugin.onRequest>>[1],
+    ) => {
+      if (!signupsEnabled && new URL(request.url).pathname.includes('/sign-up')) {
+        return {
+          response: Response.json(
+            { message: 'Signups are currently disabled.', code: 'SIGNUPS_DISABLED' },
+            { status: 403 },
+          ),
+        };
+      }
+
+      return plugin.onRequest(request, ctx);
+    },
+  };
+}
+
+export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: CreateAuthOptions) {
   const secret = nonEmpty(env.BETTER_AUTH_SECRET);
 
   if (!secret) {
@@ -143,13 +174,22 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext) {
         }
       : undefined;
 
+  const turnstileSiteKey = nonEmpty(env.TURNSTILE_SITE_KEY);
+
   const turnstileSecretKey = nonEmpty(env.TURNSTILE_SECRET_KEY);
+
+  const turnstileEnabled = turnstileSiteKey !== null && turnstileSecretKey !== null;
 
   const oidcIssuerUrl = nonEmpty(env.OIDC_ISSUER_URL);
 
   const oidcClientId = nonEmpty(env.OIDC_CLIENT_ID);
 
   const oidcClientSecret = nonEmpty(env.OIDC_CLIENT_SECRET);
+
+  const includeOidc = options?.includeOidc ?? true;
+
+  const oidcEnabled =
+    includeOidc && oidcIssuerUrl !== null && oidcClientId !== null && oidcClientSecret !== null;
 
   const plugins = [
     apiKey({
@@ -167,31 +207,23 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext) {
         },
       },
     }),
-    ...(turnstileSecretKey
+    ...(turnstileEnabled ? [createTurnstilePlugin(turnstileSecretKey, signupsEnabled)] : []),
+    ...(oidcEnabled
       ? [
-          captcha({
-            provider: 'cloudflare-turnstile' as const,
-            secretKey: turnstileSecretKey,
-          }),
-        ]
-      : []),
-    ...(oidcIssuerUrl && oidcClientId && oidcClientSecret
-      ? [
-          genericOAuth({
-            config: [
-              {
-                providerId: 'oidc',
-                name: nonEmpty(env.OIDC_PROVIDER_NAME) ?? 'SSO',
-                discoveryUrl: buildOidcDiscoveryUrl(oidcIssuerUrl),
-                clientId: oidcClientId,
-                clientSecret: oidcClientSecret,
-                scopes: ['openid', 'profile', 'email'],
-                pkce: true,
-                requireIdTokenVerification: true,
-                disableSignUp: !signupsEnabled,
-              },
-            ],
-          }),
+          createCachedOidcPlugin(
+            {
+              providerId: 'oidc',
+              name: nonEmpty(env.OIDC_PROVIDER_NAME) ?? 'SSO',
+              discoveryUrl: buildOidcDiscoveryUrl(oidcIssuerUrl),
+              clientId: oidcClientId,
+              clientSecret: oidcClientSecret,
+              scopes: ['openid', 'profile', 'email'],
+              pkce: true,
+              requireIdTokenVerification: true,
+              disableSignUp: !signupsEnabled,
+            },
+            { timeoutMs: options?.oidcDiscoveryTimeoutMs },
+          ),
         ]
       : []),
     tanstackStartCookies(),
@@ -262,6 +294,24 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext) {
             message: 'Signups are currently disabled.',
           });
         }
+
+        if (hookCtx.path.startsWith('/api-key')) {
+          const activeSession = await getSessionFromCtx(hookCtx, { disableCookieCache: true });
+
+          if (activeSession?.user?.id) {
+            const [accountUser] = await db
+              .select({ banned: schema.user.banned })
+              .from(schema.user)
+              .where(eq(schema.user.id, activeSession.user.id))
+              .limit(1);
+
+            if (!accountUser || accountUser.banned) {
+              throw new APIError('FORBIDDEN', {
+                message: 'Account is banned.',
+              });
+            }
+          }
+        }
       }),
     },
     databaseHooks: {
@@ -280,7 +330,11 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext) {
 
             let role: 'user' | 'mod' | 'admin' = 'user';
 
-            if (bootstrapAdminEmail && email.toLowerCase() === bootstrapAdminEmail) {
+            if (
+              bootstrapAdminEmail &&
+              incomingUser.emailVerified === true &&
+              email.toLowerCase() === bootstrapAdminEmail
+            ) {
               const existingAdmin = await db
                 .select({ id: schema.user.id })
                 .from(schema.user)

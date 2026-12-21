@@ -118,7 +118,16 @@ async function fetchActiveUser(db: ReturnType<typeof createDb>, userId: string) 
 }
 
 export async function resolveAuthActor(request: Request, env: DocketEnv, ctx?: ExecutionContext) {
-  const auth = createAuth(env, ctx);
+  const hasAuthHeader =
+    Boolean(request.headers.get('cookie')?.trim()) ||
+    request.headers.get('x-api-key') !== null ||
+    Boolean(request.headers.get('authorization')?.trim());
+
+  if (!hasAuthHeader) {
+    return null;
+  }
+
+  const auth = createAuth(env, ctx, { includeOidc: false });
 
   const db = createDb(env.DB);
 
