@@ -311,7 +311,7 @@ export function spotlightCaseListItem(row: CaseSummaryRow) {
 }
 
 interface FullCaseRow extends CaseSummaryRow {
-  bodyText: string;
+  bodyText?: string;
   exhibits: ReadonlyArray<{
     id: string;
     signalType: string;

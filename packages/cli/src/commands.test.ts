@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { runCli } from './commands.ts';
+import { resolveRuntimeConfig, writeCliConfig } from './config.ts';
 
 interface RecordedCall {
   url: string;
@@ -335,5 +336,61 @@ describe('docket CLI commands', () => {
 
     expect(precCode).toBe(0);
     expect(calls[6]?.url).toBe('https://docket.example.org/api/rpc/precedents/add');
+  });
+
+  it('treats blank DOCKET_API_URL as unset, rejects symlink writes, and redacts config.json keys in errors', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-cli-hardening-'));
+
+    tempDirs.push(dir);
+
+    const configPath = join(dir, 'nested', 'config.json');
+
+    const storedSecret = 'dk_stored_secret_must_redact';
+
+    writeCliConfig({ apiUrl: 'https://docket.example.org', apiKey: storedSecret }, configPath);
+
+    expect(statSync(join(dir, 'nested')).mode & 0o777).toBe(0o700);
+
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+
+    const resolvedBlank = resolveRuntimeConfig({
+      configPath: join(dir, 'nonexistent.json'),
+      env: { DOCKET_API_URL: '   ' },
+    });
+
+    expect(resolvedBlank.apiUrl).toBe('https://docket.judexlabs.com');
+
+    const symlinkTarget = join(dir, 'victim.json');
+
+    writeFileSync(symlinkTarget, '{}', 'utf8');
+
+    const symlinkPath = join(dir, 'symlink-config.json');
+
+    symlinkSync(symlinkTarget, symlinkPath);
+
+    expect(() =>
+      writeCliConfig({ apiUrl: 'https://docket.example.org', apiKey: 'dk_test_sym' }, symlinkPath),
+    ).toThrow(/symlink|symbolic link/i);
+
+    const errorIo = createIo();
+
+    const { fetchImpl } = createFakeFetch(() =>
+      Response.json({ message: `Auth rejected for token ${storedSecret}` }, { status: 401 }),
+    );
+
+    const code = await runCli(['search', '--json'], {
+      configPath,
+      env: {},
+      fetchImpl,
+      ...errorIo.io,
+    });
+
+    expect(code).toBe(1);
+
+    const stderrText = errorIo.stderr.join('\n');
+
+    expect(stderrText).not.toContain(storedSecret);
+
+    expect(stderrText).toContain('[REDACTED]');
   });
 });

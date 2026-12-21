@@ -1,6 +1,6 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { registerDocketTools, resolveMcpConfig } from './tools.ts';
+import { readStoredMcpConfig, registerDocketTools, resolveMcpConfig } from './tools.ts';
 
 export interface CreateDocketMcpServerOptions {
   apiUrl?: string;
@@ -8,6 +8,27 @@ export interface CreateDocketMcpServerOptions {
   configPath?: string;
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof globalThis.fetch;
+}
+
+export function formatStartupError(
+  error: unknown,
+  opts?: { env?: Record<string, string | undefined>; configPath?: string },
+) {
+  let message = error instanceof Error ? error.message : 'Failed to start docket-mcp server.';
+
+  const env = opts?.env ?? process.env;
+
+  const secrets = [env.DOCKET_API_KEY, readStoredMcpConfig(opts?.configPath).apiKey];
+
+  for (const secret of secrets) {
+    const trimmed = secret?.trim();
+
+    if (trimmed) {
+      message = message.replaceAll(trimmed, '[REDACTED]');
+    }
+  }
+
+  return message;
 }
 
 export function createDocketMcpServer(options?: CreateDocketMcpServerOptions) {

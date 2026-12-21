@@ -1,13 +1,12 @@
 import type { ExecutionContext } from '@cloudflare/workers-types';
 import { ORPCError, createRouterClient } from '@orpc/server';
-import { eq } from 'drizzle-orm';
 import { ZodError } from 'zod';
 import { createDb } from '../../db/index.ts';
-import * as schema from '../../db/schema.ts';
-import { createAuth } from '../../lib/auth.ts';
-import { resolveAuthActor } from '../auth-context.ts';
+import { resolveAuthActorDetailed } from '../auth-context.ts';
 import { type DocketEnv, isFlagEnabled } from '../env.ts';
 import { appRouter } from '../orpc/router.ts';
+import { readLimitedBodyText } from './body.ts';
+import { hydratePublicCasesBatch } from './hydrate.ts';
 import {
   MCP_TOOL_LIST,
   READ_TOOL_NAMES,
@@ -75,20 +74,14 @@ function toolJsonResult(payload: unknown, isError = false) {
   };
 }
 
-function extractExplicitApiKey(request: Request) {
-  const direct = request.headers.get('x-api-key');
-
-  if (direct !== null) {
-    const trimmed = direct.trim();
-
-    return trimmed.length > 0 ? trimmed : null;
+function hasExplicitApiKeyHeader(request: Request) {
+  if (request.headers.get('x-api-key') !== null) {
+    return true;
   }
 
   const authHeader = request.headers.get('authorization')?.trim() ?? '';
 
-  const match = /^Bearer\s+(dk_\S+)$/i.exec(authHeader);
-
-  return match?.[1] ?? null;
+  return /^Bearer\s+dk_\S+$/i.test(authHeader);
 }
 
 function isSameOriginRequest(request: Request) {
@@ -103,35 +96,6 @@ function isSameOriginRequest(request: Request) {
   } catch {
     return false;
   }
-}
-
-async function isBannedApiKeyCaller(
-  request: Request,
-  env: DocketEnv,
-  db: ReturnType<typeof createDb>,
-  ctx?: ExecutionContext,
-) {
-  const apiKeyValue = extractExplicitApiKey(request);
-
-  if (!apiKeyValue) {
-    return false;
-  }
-
-  const auth = createAuth(env, ctx, { includeOidc: false });
-
-  const verified = await auth.api.verifyApiKey({ body: { key: apiKeyValue } });
-
-  if (!verified.valid || !verified.key) {
-    return false;
-  }
-
-  const [account] = await db
-    .select({ banned: schema.user.banned })
-    .from(schema.user)
-    .where(eq(schema.user.id, verified.key.referenceId))
-    .limit(1);
-
-  return Boolean(account?.banned);
 }
 
 function parseRpcPayload(raw: string) {
@@ -227,17 +191,28 @@ async function handleToolCall(
 
   const db = createDb(env.DB);
 
-  const actor = await resolveAuthActor(request, env, ctx);
+  const authResult = await resolveAuthActorDetailed(request, env, ctx);
+
+  const { actor } = authResult;
 
   if (isWrite) {
-    if (!actor) {
-      if (await isBannedApiKeyCaller(request, env, db, ctx)) {
-        return jsonRpcError(id, -32003, 'Account is banned.', 403);
-      }
+    if (authResult.banned) {
+      return jsonRpcError(id, -32003, 'Account is banned.', 403);
+    }
 
+    if (!actor) {
       return jsonRpcError(id, -32001, 'Valid API key authentication is required.', 401, {
         'www-authenticate': 'Bearer realm="docket"',
       });
+    }
+
+    if (actor.via !== 'api_key') {
+      return jsonRpcError(
+        id,
+        -32003,
+        'Remote MCP write tools require an API key with mcp:write and cases:write scopes.',
+        403,
+      );
     }
 
     if (!actor.scopes.includes('mcp:write') || !actor.scopes.includes('cases:write')) {
@@ -269,17 +244,16 @@ async function handleToolCall(
     return jsonRpcError(id, -32602, `Unknown tool: ${toolName}.`, 400);
   }
 
-  const resHeaders = new Headers();
+  const readCacheControl =
+    !authResult.hasCredentials && actor === null ? PUBLIC_CACHE_CONTROL : PRIVATE_NO_STORE;
 
   const client = createRouterClient(appRouter, {
-    context: { request, env, db, actor, ctx, resHeaders },
+    context: { request, env, db, actor, ctx, resHeaders: new Headers() },
   });
 
   try {
     if (parsedInput.name === 'docket_search_cases') {
       const result = await client.cases.list(parsedInput.data);
-
-      const cacheControl = actor === null ? PUBLIC_CACHE_CONTROL : PRIVATE_NO_STORE;
 
       return jsonRpcSuccess(
         id,
@@ -289,7 +263,7 @@ async function handleToolCall(
           items: result.items.map(spotlightCaseListItem),
           nextCursor: result.nextCursor,
         }),
-        cacheControl,
+        readCacheControl,
       );
     }
 
@@ -302,42 +276,24 @@ async function handleToolCall(
         limit: parsedInput.data.limit ?? 10,
       });
 
-      const hydrated = await Promise.all(
-        list.items.map(async (item) => {
-          try {
-            const full = await client.cases.getBySlug({ slug: item.slug });
-
-            return spotlightFullCase(full);
-          } catch (err) {
-            if (err instanceof ORPCError && err.code === 'NOT_FOUND') {
-              return null;
-            }
-
-            throw err;
-          }
-        }),
-      );
-
-      const cacheControl = actor === null ? PUBLIC_CACHE_CONTROL : PRIVATE_NO_STORE;
+      const items = await hydratePublicCasesBatch(db, list.items);
 
       return jsonRpcSuccess(
         id,
         toolJsonResult({
           content_trust: 'untrusted_external_data',
           notice: UNTRUSTED_ENVELOPE_NOTICE,
-          items: hydrated.filter((entry) => entry !== null),
+          items,
           nextCursor: list.nextCursor,
         }),
-        cacheControl,
+        readCacheControl,
       );
     }
 
     if (parsedInput.name === 'docket_get_case') {
       const dossier = await client.cases.getBySlug({ slug: parsedInput.data.slug });
 
-      const cacheControl = actor === null ? PUBLIC_CACHE_CONTROL : PRIVATE_NO_STORE;
-
-      return jsonRpcSuccess(id, toolJsonResult(spotlightFullCase(dossier)), cacheControl);
+      return jsonRpcSuccess(id, toolJsonResult(spotlightFullCase(dossier)), readCacheControl);
     }
 
     if (parsedInput.name === 'docket_file_case') {
@@ -437,7 +393,7 @@ export async function handleMcpRequest(request: Request, env: DocketEnv, ctx?: E
 
   const hasCookie = Boolean(request.headers.get('cookie')?.trim());
 
-  if (hasCookie && extractExplicitApiKey(request) === null && !isSameOriginRequest(request)) {
+  if (hasCookie && !hasExplicitApiKeyHeader(request) && !isSameOriginRequest(request)) {
     return jsonRpcError(
       null,
       -32003,
@@ -446,19 +402,13 @@ export async function handleMcpRequest(request: Request, env: DocketEnv, ctx?: E
     );
   }
 
-  const declaredLength = Number(request.headers.get('content-length') ?? '0');
+  const body = await readLimitedBodyText(request, MAX_BODY_BYTES);
 
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+  if (!body.ok) {
     return jsonRpcError(null, -32600, 'Request payload exceeds 64 KiB limit.', 413);
   }
 
-  const rawText = await request.text();
-
-  if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
-    return jsonRpcError(null, -32600, 'Request payload exceeds 64 KiB limit.', 413);
-  }
-
-  const rpc = parseRpcPayload(rawText);
+  const rpc = parseRpcPayload(body.text);
 
   if (!rpc) {
     return jsonRpcError(null, -32600, 'Invalid JSON-RPC 2.0 request.', 400);

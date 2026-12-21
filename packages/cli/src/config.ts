@@ -1,4 +1,16 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -11,6 +23,16 @@ export interface DocketCliConfig {
 
 function getDefaultConfigPath() {
   return join(homedir(), '.docket', 'config.json');
+}
+
+function nonEmpty(value: string | undefined) {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 export function validateApiBaseUrl(raw: string) {
@@ -54,6 +76,12 @@ export function readCliConfig(configPath = getDefaultConfigPath()) {
   }
 
   try {
+    const stat = lstatSync(configPath);
+
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return {} satisfies DocketCliConfig;
+    }
+
     const raw = JSON.parse(readFileSync(configPath, 'utf8')) as unknown;
 
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -92,12 +120,61 @@ export function writeCliConfig(config: DocketCliConfig, configPath = getDefaultC
 
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  writeFileSync(configPath, `${JSON.stringify(normalized, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  chmodSync(dir, 0o700);
 
-  chmodSync(configPath, 0o600);
+  let existingStat: ReturnType<typeof lstatSync> | null = null;
+
+  try {
+    existingStat = lstatSync(configPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+
+    if (code !== 'ENOENT') {
+      throw error;
+    }
+  }
+
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      throw new Error('Refusing to write credentials through a symbolic link.');
+    }
+
+    if (!existingStat.isFile()) {
+      throw new Error('Refusing to overwrite a non-regular file with credentials.');
+    }
+  }
+
+  const tempPath = join(dir, `.config.${randomBytes(8).toString('hex')}.tmp`);
+
+  let fd: number | null = null;
+
+  try {
+    fd = openSync(tempPath, 'wx', 0o600);
+
+    writeFileSync(fd, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
+
+    closeSync(fd);
+
+    fd = null;
+
+    chmodSync(tempPath, 0o600);
+
+    renameSync(tempPath, configPath);
+  } catch (error) {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        fd = null;
+      }
+    }
+
+    if (existsSync(tempPath)) {
+      unlinkSync(tempPath);
+    }
+
+    throw error;
+  }
 }
 
 export function resolveRuntimeConfig(opts: {
@@ -109,13 +186,15 @@ export function resolveRuntimeConfig(opts: {
 
   const fileConfig = readCliConfig(opts.configPath);
 
-  const rawUrl = opts.urlOverride ?? env.DOCKET_API_URL ?? fileConfig.apiUrl ?? DEFAULT_API_URL;
+  const rawUrl =
+    nonEmpty(opts.urlOverride) ??
+    nonEmpty(env.DOCKET_API_URL) ??
+    nonEmpty(fileConfig.apiUrl) ??
+    DEFAULT_API_URL;
 
   const apiUrl = validateApiBaseUrl(rawUrl);
 
-  const rawKey = env.DOCKET_API_KEY ?? fileConfig.apiKey;
-
-  const apiKey = rawKey && rawKey.trim().length > 0 ? rawKey.trim() : undefined;
+  const apiKey = nonEmpty(env.DOCKET_API_KEY) ?? nonEmpty(fileConfig.apiKey);
 
   return { apiUrl, apiKey };
 }

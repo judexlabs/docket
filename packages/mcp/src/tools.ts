@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CaseInputSchema } from '@judexlabs/docket-protocol';
@@ -25,8 +25,50 @@ export interface McpRuntimeConfig {
   apiKey?: string;
 }
 
+class DocketRpcError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+
+    this.name = 'DocketRpcError';
+
+    this.status = status;
+  }
+}
+
+function nonEmpty(value: string | undefined) {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function normalizeApiUrl(raw: string) {
-  const parsed = new URL(raw.trim());
+  const trimmed = raw.trim();
+
+  if (trimmed.length === 0) {
+    throw new Error('DOCKET_API_URL cannot be empty.');
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid DOCKET_API_URL: ${trimmed}`);
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error('DOCKET_API_URL must not embed credentials.');
+  }
+
+  if (parsed.search || parsed.hash) {
+    throw new Error('DOCKET_API_URL must not contain query parameters or fragments.');
+  }
 
   const isLoopback =
     parsed.hostname === 'localhost' ||
@@ -37,19 +79,21 @@ function normalizeApiUrl(raw: string) {
     throw new Error('DOCKET_API_URL must use HTTPS (HTTP allowed only for localhost/127.0.0.1).');
   }
 
-  if (parsed.username || parsed.password) {
-    throw new Error('DOCKET_API_URL must not embed credentials.');
-  }
-
   return parsed.toString().replace(/\/+$/, '');
 }
 
-function readStoredConfig(configPath: string) {
+export function readStoredMcpConfig(configPath = join(homedir(), '.docket', 'config.json')) {
   if (!existsSync(configPath)) {
     return {} as { apiUrl?: string; apiKey?: string };
   }
 
   try {
+    const stat = lstatSync(configPath);
+
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return {} as { apiUrl?: string; apiKey?: string };
+    }
+
     const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
 
     return {
@@ -69,19 +113,20 @@ export function resolveMcpConfig(overrides?: {
 }) {
   const env = overrides?.env ?? process.env;
 
-  const stored = readStoredConfig(
-    overrides?.configPath ?? join(homedir(), '.docket', 'config.json'),
-  );
+  const stored = readStoredMcpConfig(overrides?.configPath);
 
   const apiUrl = normalizeApiUrl(
-    overrides?.apiUrl ?? env.DOCKET_API_URL ?? stored.apiUrl ?? DEFAULT_API_URL,
+    nonEmpty(overrides?.apiUrl) ??
+      nonEmpty(env.DOCKET_API_URL) ??
+      nonEmpty(stored.apiUrl) ??
+      DEFAULT_API_URL,
   );
 
   const hasExplicitApiKey = overrides !== undefined && 'apiKey' in overrides;
 
-  const rawKey = hasExplicitApiKey ? overrides.apiKey : (env.DOCKET_API_KEY ?? stored.apiKey);
-
-  const apiKey = rawKey && rawKey.trim().length > 0 ? rawKey.trim() : undefined;
+  const apiKey = hasExplicitApiKey
+    ? nonEmpty(overrides.apiKey)
+    : (nonEmpty(env.DOCKET_API_KEY) ?? nonEmpty(stored.apiKey));
 
   return { apiUrl, apiKey } satisfies McpRuntimeConfig;
 }
@@ -139,7 +184,7 @@ export function registerDocketTools(
             ? parsed.message
             : `Docket API returned HTTP ${response.status}.`;
 
-      throw new Error(message);
+      throw new DocketRpcError(response.status, message);
     }
 
     return (parsed && 'json' in parsed ? parsed.json : parsed) as T;
@@ -195,8 +240,12 @@ export function registerDocketTools(
               );
 
               return spotlightCaseRow(detail);
-            } catch {
-              return spotlightCaseRow(item);
+            } catch (err) {
+              if (err instanceof DocketRpcError && err.status === 404) {
+                return null;
+              }
+
+              throw err;
             }
           }),
         );
@@ -204,7 +253,7 @@ export function registerDocketTools(
         return asTextResponse({
           content_trust: 'untrusted_external_data',
           notice: UNTRUSTED_NOTICE,
-          items: hydrated,
+          items: hydrated.filter((entry) => entry !== null),
           nextCursor: list.nextCursor,
         });
       }

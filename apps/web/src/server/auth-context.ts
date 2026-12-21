@@ -83,7 +83,7 @@ function extractScopes(permissions: unknown) {
   return valid;
 }
 
-async function fetchActiveUser(db: ReturnType<typeof createDb>, userId: string) {
+async function fetchUserById(db: ReturnType<typeof createDb>, userId: string) {
   const [row] = await db
     .select({
       id: schema.user.id,
@@ -100,7 +100,7 @@ async function fetchActiveUser(db: ReturnType<typeof createDb>, userId: string) 
     .where(eq(schema.user.id, userId))
     .limit(1);
 
-  if (!row || row.banned) {
+  if (!row) {
     return null;
   }
 
@@ -117,14 +117,22 @@ async function fetchActiveUser(db: ReturnType<typeof createDb>, userId: string) 
   } satisfies AuthUser;
 }
 
-export async function resolveAuthActor(request: Request, env: DocketEnv, ctx?: ExecutionContext) {
-  const hasAuthHeader =
+export async function resolveAuthActorDetailed(
+  request: Request,
+  env: DocketEnv,
+  ctx?: ExecutionContext,
+) {
+  const hasCredentials =
     Boolean(request.headers.get('cookie')?.trim()) ||
     request.headers.get('x-api-key') !== null ||
     Boolean(request.headers.get('authorization')?.trim());
 
-  if (!hasAuthHeader) {
-    return null;
+  if (!hasCredentials) {
+    return {
+      actor: null as AuthActor | null,
+      banned: false,
+      hasCredentials: false,
+    };
   }
 
   const auth = createAuth(env, ctx, { includeOidc: false });
@@ -135,7 +143,11 @@ export async function resolveAuthActor(request: Request, env: DocketEnv, ctx?: E
 
   if (apiKeyHeader.present) {
     if (!apiKeyHeader.value) {
-      return null;
+      return {
+        actor: null as AuthActor | null,
+        banned: false,
+        hasCredentials: true,
+      };
     }
 
     const verified = await auth.api.verifyApiKey({
@@ -143,21 +155,41 @@ export async function resolveAuthActor(request: Request, env: DocketEnv, ctx?: E
     });
 
     if (!verified.valid || !verified.key) {
-      return null;
+      return {
+        actor: null as AuthActor | null,
+        banned: false,
+        hasCredentials: true,
+      };
     }
 
-    const user = await fetchActiveUser(db, verified.key.referenceId);
+    const user = await fetchUserById(db, verified.key.referenceId);
 
     if (!user) {
-      return null;
+      return {
+        actor: null as AuthActor | null,
+        banned: false,
+        hasCredentials: true,
+      };
+    }
+
+    if (user.banned) {
+      return {
+        actor: null as AuthActor | null,
+        banned: true,
+        hasCredentials: true,
+      };
     }
 
     return {
-      user,
-      apiKeyId: verified.key.id,
-      scopes: extractScopes(verified.key.permissions),
-      via: 'api_key',
-    } satisfies AuthActor;
+      actor: {
+        user,
+        apiKeyId: verified.key.id,
+        scopes: extractScopes(verified.key.permissions),
+        via: 'api_key',
+      } satisfies AuthActor,
+      banned: false,
+      hasCredentials: true,
+    };
   }
 
   const session = await auth.api.getSession({
@@ -165,18 +197,44 @@ export async function resolveAuthActor(request: Request, env: DocketEnv, ctx?: E
   });
 
   if (!session?.user?.id) {
-    return null;
+    return {
+      actor: null as AuthActor | null,
+      banned: false,
+      hasCredentials: true,
+    };
   }
 
-  const user = await fetchActiveUser(db, session.user.id);
+  const user = await fetchUserById(db, session.user.id);
 
   if (!user) {
-    return null;
+    return {
+      actor: null as AuthActor | null,
+      banned: false,
+      hasCredentials: true,
+    };
+  }
+
+  if (user.banned) {
+    return {
+      actor: null as AuthActor | null,
+      banned: true,
+      hasCredentials: true,
+    };
   }
 
   return {
-    user,
-    scopes: [...ALL_API_KEY_SCOPES],
-    via: 'session',
-  } satisfies AuthActor;
+    actor: {
+      user,
+      scopes: [...ALL_API_KEY_SCOPES],
+      via: 'session',
+    } satisfies AuthActor,
+    banned: false,
+    hasCredentials: true,
+  };
+}
+
+export async function resolveAuthActor(request: Request, env: DocketEnv, ctx?: ExecutionContext) {
+  const result = await resolveAuthActorDetailed(request, env, ctx);
+
+  return result.actor;
 }

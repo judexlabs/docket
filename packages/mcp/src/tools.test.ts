@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vite-plus/test';
-import { createDocketMcpServer } from './server.ts';
+import { createDocketMcpServer, formatStartupError } from './server.ts';
+import { resolveMcpConfig } from './tools.ts';
 
 const EXPECTED_TOOLS = [
   'docket_search_cases',
@@ -260,5 +261,144 @@ describe('local stdio @judexlabs/docket-mcp server', () => {
     const distEntry = readFileSync(join(pkgRoot, 'dist', 'index.js'), 'utf8');
 
     expect(distEntry.startsWith('#!/usr/bin/env node')).toBe(true);
+  });
+
+  it('propagates 500 and 429 during kill-log hydration while skipping 404 rows', async () => {
+    const makeListResponse = (slugs: string[]) =>
+      Response.json({
+        json: {
+          items: slugs.map((slug, idx) => ({
+            id: `case_${idx}`,
+            slug,
+            title: `Case ${slug}`,
+            oneLiner: 'Summary line for testing hydration error handling.',
+            targetPersona: 'Developers',
+            category: 'devtools',
+            lifecycleState: 'DISMISSED',
+            qualityTier: 'STRESS_TESTED',
+          })),
+          nextCursor: null,
+        },
+      });
+
+    const partial404 = await connectPair({
+      apiUrl: 'https://docket.judexlabs.com',
+      apiKey: undefined,
+      fetchImpl: createFakeFetch((url, body) => {
+        if (url.endsWith('/api/rpc/cases/list')) {
+          return makeListResponse(['missing-slug', 'valid-slug']);
+        }
+
+        const slug = (body as { json: { slug: string } }).json.slug;
+
+        if (slug === 'missing-slug') {
+          return Response.json({ message: 'Not found' }, { status: 404 });
+        }
+
+        return Response.json({
+          json: {
+            id: 'case_1',
+            slug: 'valid-slug',
+            title: 'Valid Case',
+            oneLiner: 'Present case record returned cleanly.',
+            targetPersona: 'Developers',
+            category: 'devtools',
+            lifecycleState: 'DISMISSED',
+            qualityTier: 'STRESS_TESTED',
+            exhibits: [],
+            challenges: [],
+            evaluations: [],
+            precedents: [],
+            comments: [],
+          },
+        });
+      }),
+    });
+
+    try {
+      const result = await partial404.client.callTool({
+        name: 'docket_search_kill_log',
+        arguments: { limit: 5 },
+      });
+
+      expect(result.isError).not.toBe(true);
+
+      const parsed = JSON.parse((result.content as Array<{ text: string }>)[0]!.text) as {
+        items: Array<{ id: string }>;
+      };
+
+      expect(parsed.items).toHaveLength(1);
+
+      expect(parsed.items[0]?.id).toBe('case_1');
+    } finally {
+      await partial404.client.close();
+
+      await partial404.server.close();
+    }
+
+    for (const status of [429, 500]) {
+      const failing = await connectPair({
+        apiUrl: 'https://docket.judexlabs.com',
+        apiKey: undefined,
+        fetchImpl: createFakeFetch((url) => {
+          if (url.endsWith('/api/rpc/cases/list')) {
+            return makeListResponse(['boom-slug']);
+          }
+
+          return Response.json({ message: `Upstream error ${status}` }, { status });
+        }),
+      });
+
+      try {
+        const result = await failing.client.callTool({
+          name: 'docket_search_kill_log',
+          arguments: { limit: 5 },
+        });
+
+        expect(result.isError).toBe(true);
+
+        expect((result.content as Array<{ text: string }>)[0]?.text).toContain(
+          `Upstream error ${status}`,
+        );
+      } finally {
+        await failing.client.close();
+
+        await failing.server.close();
+      }
+    }
+  });
+
+  it('rejects query/hash in DOCKET_API_URL, treats blank as unset, and redacts startup secrets', () => {
+    expect(
+      resolveMcpConfig({
+        configPath: '/nonexistent/docket-config.json',
+        env: { DOCKET_API_URL: '   ' },
+      }).apiUrl,
+    ).toBe('https://docket.judexlabs.com');
+
+    expect(() =>
+      resolveMcpConfig({
+        configPath: '/nonexistent/docket-config.json',
+        env: { DOCKET_API_URL: 'https://docket.example.org?token=abc' },
+      }),
+    ).toThrow(/query|fragment/i);
+
+    expect(() =>
+      resolveMcpConfig({
+        configPath: '/nonexistent/docket-config.json',
+        env: { DOCKET_API_URL: 'https://docket.example.org#frag' },
+      }),
+    ).toThrow(/query|fragment/i);
+
+    const secret = 'dk_startup_secret_never_leak';
+
+    const formatted = formatStartupError(new Error(`Invalid config near ${secret}`), {
+      configPath: '/nonexistent/docket-config.json',
+      env: { DOCKET_API_KEY: secret },
+    });
+
+    expect(formatted).not.toContain(secret);
+
+    expect(formatted).toContain('[REDACTED]');
   });
 });
