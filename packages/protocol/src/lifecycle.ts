@@ -16,6 +16,7 @@ type CaseTransitionContext = {
   verifiedExhibitCount: number;
   openCriticalEvidenceChallenges: number;
   hasFatalKillVerdict?: boolean;
+  hasChallengedVerdict?: boolean;
   precedentOutcome?: PrecedentOutcome;
 };
 
@@ -85,7 +86,6 @@ export function canTransitionCase(
     }
 
     if (
-      from === 'EXAMINING' &&
       ctx.actor === 'system' &&
       ctx.hasFatalKillVerdict === true &&
       ctx.verifiedExhibitCount >= 1
@@ -94,7 +94,7 @@ export function canTransitionCase(
     }
 
     return deny(
-      'System dismissal requires EXAMINING state, a fatal kill verdict, and at least one verified exhibit.',
+      'System dismissal requires a fatal kill verdict and at least one verified exhibit.',
     );
   }
 
@@ -104,7 +104,7 @@ export function canTransitionCase(
       : deny('Only the system may move a FILED case into EXAMINING.');
   }
 
-  if (from === 'EXAMINING' && to === 'VIABLE') {
+  if ((from === 'FILED' || from === 'EXAMINING') && to === 'VIABLE') {
     if (ctx.actor !== 'system') {
       return deny('Only automated evaluation may promote a case to VIABLE.');
     }
@@ -120,10 +120,20 @@ export function canTransitionCase(
     return allow();
   }
 
-  if (from === 'EXAMINING' && to === 'CHALLENGED') {
+  if ((from === 'FILED' || from === 'EXAMINING') && to === 'CHALLENGED') {
     return ctx.actor === 'system' || ctx.actor === 'mod' || ctx.actor === 'admin'
       ? allow()
       : deny('Authors cannot move a case to CHALLENGED.');
+  }
+
+  if (from === 'VIABLE' && to === 'EXAMINING') {
+    if (ctx.actor === 'system' && ctx.verifiedExhibitCount === 0) {
+      return allow();
+    }
+
+    return deny(
+      'Only the system may return a VIABLE case to EXAMINING when no verified exhibits remain.',
+    );
   }
 
   if (from === 'VIABLE' && to === 'CHALLENGED') {
@@ -131,7 +141,7 @@ export function canTransitionCase(
       return deny('Only the system may move a VIABLE case to CHALLENGED.');
     }
 
-    return ctx.openCriticalEvidenceChallenges >= 1
+    return ctx.openCriticalEvidenceChallenges >= 1 || ctx.hasChallengedVerdict === true
       ? allow()
       : deny('At least one open critical evidence challenge is required.');
   }
@@ -212,11 +222,7 @@ export function resolveNextStateAfterEvaluation(input: {
     ? input.openCriticalKillCriteria
     : 0;
 
-  if (
-    (currentState === 'FILED' || currentState === 'EXAMINING') &&
-    verdict === 'FATAL_KILL' &&
-    verifiedCount >= 1
-  ) {
+  if (verdict === 'FATAL_KILL' && verifiedCount >= 1) {
     return 'DISMISSED' satisfies LifecycleState;
   }
 
@@ -230,6 +236,14 @@ export function resolveNextStateAfterEvaluation(input: {
     criticalEvidenceCount === 0 &&
     criticalKillCount === 0
   ) {
+    return 'VIABLE' satisfies LifecycleState;
+  }
+
+  if (currentState === 'CHALLENGED') {
+    return 'CHALLENGED' satisfies LifecycleState;
+  }
+
+  if (currentState === 'VIABLE' && verifiedCount >= 1) {
     return 'VIABLE' satisfies LifecycleState;
   }
 
@@ -256,20 +270,36 @@ export function resolveNextStateAfterChallenge(
   }>,
   verifiedExhibitCount: number,
 ) {
-  const openCriticalEvidenceCount = challenges.filter(
-    (challenge) =>
-      challenge.basis === 'EVIDENCE' &&
-      challenge.severity === 'CRITICAL' &&
-      challenge.status === 'OPEN',
+  if (currentState === 'PRECEDENT' || currentState === 'DISMISSED') {
+    return currentState;
+  }
+
+  const criticalEvidence = challenges.filter(
+    (challenge) => challenge.basis === 'EVIDENCE' && challenge.severity === 'CRITICAL',
+  );
+
+  const fatalCriticalEvidenceCount = criticalEvidence.filter(
+    (challenge) => challenge.status === 'CONFIRMED_FATAL',
+  ).length;
+
+  const blockingCriticalEvidenceCount = criticalEvidence.filter(
+    (challenge) => challenge.status === 'OPEN' || challenge.status === 'CONFIRMED_FATAL',
   ).length;
 
   const verifiedCount = isNonNegativeFinite(verifiedExhibitCount) ? verifiedExhibitCount : 0;
 
-  if (currentState === 'VIABLE' && openCriticalEvidenceCount > 0) {
+  if (fatalCriticalEvidenceCount > 0 && verifiedCount >= 1) {
+    return 'DISMISSED' satisfies LifecycleState;
+  }
+
+  if (
+    (currentState === 'VIABLE' || currentState === 'EXAMINING' || currentState === 'FILED') &&
+    blockingCriticalEvidenceCount > 0
+  ) {
     return 'CHALLENGED' satisfies LifecycleState;
   }
 
-  if (currentState === 'CHALLENGED' && openCriticalEvidenceCount === 0 && verifiedCount >= 1) {
+  if (currentState === 'CHALLENGED' && blockingCriticalEvidenceCount === 0 && verifiedCount >= 1) {
     return 'VIABLE' satisfies LifecycleState;
   }
 

@@ -152,30 +152,89 @@ export async function sha256Hex(input: string) {
   return bytesToHex(new Uint8Array(buffer));
 }
 
+function parseInetAtonPart(part: string) {
+  if (/^0[xX][0-9a-fA-F]+$/.test(part)) {
+    return Number.parseInt(part.slice(2), 16);
+  }
+
+  if (/^0[0-7]+$/.test(part)) {
+    return Number.parseInt(part, 8);
+  }
+
+  if (/^(?:0|[1-9][0-9]*)$/.test(part)) {
+    return Number.parseInt(part, 10);
+  }
+
+  return null;
+}
+
 function parseIpv4Octets(value: string) {
   const parts = value.split('.');
 
-  if (parts.length !== 4) {
+  if (parts.length < 1 || parts.length > 4) {
     return null;
   }
 
-  const octets: number[] = [];
+  const parsedParts: number[] = [];
 
   for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) {
+    const parsed = parseInetAtonPart(part);
+
+    if (parsed === null || !Number.isFinite(parsed) || parsed < 0) {
       return null;
     }
 
-    const num = Number(part);
-
-    if (num < 0 || num > 255) {
-      return null;
-    }
-
-    octets.push(num);
+    parsedParts.push(parsed);
   }
 
-  return octets as [number, number, number, number];
+  const last = parsedParts.at(-1) ?? 0;
+
+  if (parts.length === 1) {
+    if (last > 0xffffffff) {
+      return null;
+    }
+
+    return [(last >>> 24) & 0xff, (last >>> 16) & 0xff, (last >>> 8) & 0xff, last & 0xff] as [
+      number,
+      number,
+      number,
+      number,
+    ];
+  }
+
+  const leadingLimit = parts.length - 1;
+
+  for (let index = 0; index < leadingLimit; index += 1) {
+    if ((parsedParts[index] ?? 0) > 255) {
+      return null;
+    }
+  }
+
+  const remainingBits = (4 - leadingLimit) * 8;
+  const maxTail = remainingBits === 32 ? 0xffffffff : (1 << remainingBits) - 1;
+
+  if (last > maxTail) {
+    return null;
+  }
+
+  const a = parsedParts[0] ?? 0;
+
+  if (parts.length === 2) {
+    return [a, (last >>> 16) & 0xff, (last >>> 8) & 0xff, last & 0xff] as [
+      number,
+      number,
+      number,
+      number,
+    ];
+  }
+
+  const b = parsedParts[1] ?? 0;
+
+  if (parts.length === 3) {
+    return [a, b, (last >>> 8) & 0xff, last & 0xff] as [number, number, number, number];
+  }
+
+  return [a, b, parsedParts[2] ?? 0, last] as [number, number, number, number];
 }
 
 function isPrivateIpv4Octets(octets: [number, number, number, number]) {
@@ -197,7 +256,15 @@ function isPrivateIpv4Octets(octets: [number, number, number, number]) {
     return true;
   }
 
-  return a === 192 && b === 168;
+  if (a === 192 && b === 168) {
+    return true;
+  }
+
+  if (a === 198 && (b === 18 || b === 19)) {
+    return true;
+  }
+
+  return a >= 224;
 }
 
 function parseIpv6Hextets(rawHost: string) {
@@ -270,6 +337,15 @@ function parseIpv6Hextets(rawHost: string) {
   return [...left, ...Array.from({ length: zerosNeeded }, () => 0), ...right];
 }
 
+function embeddedIpv4Octets(h6: number, h7: number) {
+  return [(h6 >> 8) & 0xff, h6 & 0xff, (h7 >> 8) & 0xff, h7 & 0xff] satisfies [
+    number,
+    number,
+    number,
+    number,
+  ];
+}
+
 function isPrivateIpv6Hextets(hextets: number[]) {
   const h0 = hextets[0] ?? 0;
   const h1 = hextets[1] ?? 0;
@@ -280,16 +356,15 @@ function isPrivateIpv6Hextets(hextets: number[]) {
   const h6 = hextets[6] ?? 0;
   const h7 = hextets[7] ?? 0;
 
-  if (
-    h0 === 0 &&
-    h1 === 0 &&
-    h2 === 0 &&
-    h3 === 0 &&
-    h4 === 0 &&
-    h5 === 0 &&
-    h6 === 0 &&
-    (h7 === 0 || h7 === 1)
-  ) {
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
+    if (h6 === 0 && (h7 === 0 || h7 === 1)) {
+      return true;
+    }
+
+    return isPrivateIpv4Octets(embeddedIpv4Octets(h6, h7));
+  }
+
+  if ((h0 & 0xff00) === 0xff00) {
     return true;
   }
 
@@ -297,8 +372,24 @@ function isPrivateIpv6Hextets(hextets: number[]) {
     return true;
   }
 
+  if (h0 === 0x2002) {
+    return true;
+  }
+
+  if (
+    h0 === 0x0064 &&
+    h1 === 0xff9b &&
+    ((h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) || h2 === 0x0001)
+  ) {
+    return true;
+  }
+
   if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
-    return isPrivateIpv4Octets([(h6 >> 8) & 0xff, h6 & 0xff, (h7 >> 8) & 0xff, h7 & 0xff]);
+    return isPrivateIpv4Octets(embeddedIpv4Octets(h6, h7));
+  }
+
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
+    return isPrivateIpv4Octets(embeddedIpv4Octets(h6, h7));
   }
 
   return false;
@@ -318,7 +409,11 @@ export function isPrivateOrReservedIp(hostOrIp: string) {
   if (
     normalized === 'localhost' ||
     normalized.endsWith('.localhost') ||
-    normalized.endsWith('.local')
+    normalized.endsWith('.local') ||
+    normalized === 'internal' ||
+    normalized.endsWith('.internal') ||
+    normalized === 'home.arpa' ||
+    normalized.endsWith('.home.arpa')
   ) {
     return true;
   }

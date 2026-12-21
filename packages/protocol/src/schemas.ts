@@ -1,4 +1,19 @@
 import { z } from 'zod';
+import { validateExhibitUrl } from './url-guard.ts';
+
+const SafeExhibitUrlSchema = z
+  .url()
+  .max(2048)
+  .superRefine((value, ctx) => {
+    const checked = validateExhibitUrl(value);
+
+    if (!checked.ok) {
+      ctx.addIssue({
+        code: 'custom',
+        message: checked.reason,
+      });
+    }
+  });
 
 export const LifecycleStateSchema = z.enum([
   'FILED',
@@ -133,7 +148,7 @@ export type CaseInput = z.infer<typeof CaseInputSchema>;
 
 export const ExhibitInputSchema = z.object({
   signalType: SignalTypeSchema,
-  sourceUrl: z.url().max(2048),
+  sourceUrl: SafeExhibitUrlSchema,
   excerptText: z.string().min(1).max(4000),
 });
 
@@ -156,8 +171,8 @@ export type ChallengeInput = z.infer<typeof ChallengeInputSchema>;
 
 export const PrecedentInputSchema = z.object({
   name: z.string().min(1).max(120),
-  repoUrl: z.url().max(2048).optional(),
-  liveUrl: z.url().max(2048).optional(),
+  repoUrl: SafeExhibitUrlSchema.optional(),
+  liveUrl: SafeExhibitUrlSchema.optional(),
   outcome: PrecedentOutcomeSchema,
   summary: z.string().min(10).max(2000),
 });
@@ -178,7 +193,7 @@ export type EvaluationOutput = z.infer<typeof EvaluationOutputSchema>;
 const ExportedExhibitSchema = z.object({
   id: z.string().min(1),
   signalType: SignalTypeSchema,
-  sourceUrl: z.url().max(2048),
+  sourceUrl: SafeExhibitUrlSchema,
   excerptText: z.string().min(1).max(4000),
   snapshotSha256: z.string().regex(/^[0-9a-f]{64}$/),
   httpStatus: z.number().int().min(100).max(599).nullable(),

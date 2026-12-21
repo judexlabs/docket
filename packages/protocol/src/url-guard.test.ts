@@ -42,11 +42,33 @@ describe('url guard and SSRF protection', () => {
   });
 
   it('classifies private IP literals, IPv4-mapped IPv6, and local hostnames directly', () => {
-    expect(isPrivateOrReservedIp('[::ffff:127.0.0.1]')).toBe(true);
-    expect(isPrivateOrReservedIp('[::ffff:7f00:1]')).toBe(true);
-    expect(isPrivateOrReservedIp('0.1.2.3')).toBe(true);
-    expect(isPrivateOrReservedIp('sub.localhost.')).toBe(true);
-    expect(isPrivateOrReservedIp('service.local')).toBe(true);
+    const blockedHosts = [
+      '[::ffff:127.0.0.1]',
+      '[::ffff:7f00:1]',
+      '[::127.0.0.1]',
+      '[::ffff:0:127.0.0.1]',
+      '[64:ff9b::127.0.0.1]',
+      '[64:ff9b:1::1]',
+      '[2002:7f00:1::]',
+      '[ff02::1]',
+      '0.1.2.3',
+      '0177.0.0.1',
+      '127.1',
+      '2130706433',
+      '0x7f000001',
+      '198.18.0.1',
+      '224.0.0.1',
+      '240.0.0.1',
+      'sub.localhost.',
+      'service.local',
+      'metadata.google.internal',
+      'router.home.arpa',
+    ];
+
+    for (const host of blockedHosts) {
+      expect(isPrivateOrReservedIp(host), host).toBe(true);
+    }
+
     expect(isPrivateOrReservedIp('93.184.216.34')).toBe(false);
     expect(isPrivateOrReservedIp('github.com')).toBe(false);
   });

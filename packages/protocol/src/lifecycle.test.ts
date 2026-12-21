@@ -211,4 +211,101 @@ describe('lifecycle state machine', () => {
       'PRECEDENT',
     );
   });
+
+  it('blocks CHALLENGED -> VIABLE when a critical EVIDENCE challenge is CONFIRMED_FATAL', () => {
+    expect(
+      resolveNextStateAfterChallenge(
+        'CHALLENGED',
+        [{ basis: 'EVIDENCE', severity: 'CRITICAL', status: 'CONFIRMED_FATAL' }],
+        1,
+      ),
+    ).toBe('DISMISSED');
+
+    expect(
+      resolveNextStateAfterChallenge(
+        'CHALLENGED',
+        [{ basis: 'EVIDENCE', severity: 'CRITICAL', status: 'CONFIRMED_FATAL' }],
+        0,
+      ),
+    ).toBe('CHALLENGED');
+
+    expect(
+      resolveNextStateAfterChallenge(
+        'VIABLE',
+        [{ basis: 'EVIDENCE', severity: 'CRITICAL', status: 'CONFIRMED_FATAL' }],
+        1,
+      ),
+    ).toBe('DISMISSED');
+  });
+
+  it('dismisses VIABLE and CHALLENGED cases on FATAL_KILL evaluation with verified exhibits', () => {
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'VIABLE',
+        verdict: 'FATAL_KILL',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        openCriticalKillCriteria: 1,
+      }),
+    ).toBe('DISMISSED');
+
+    expect(
+      resolveNextStateAfterEvaluation({
+        currentState: 'CHALLENGED',
+        verdict: 'FATAL_KILL',
+        verifiedExhibitCount: 2,
+        openCriticalEvidenceChallenges: 1,
+        openCriticalKillCriteria: 1,
+      }),
+    ).toBe('DISMISSED');
+  });
+
+  it('keeps canTransitionCase aligned with every output of resolveNextStateAfterEvaluation', () => {
+    const states = [
+      'FILED',
+      'EXAMINING',
+      'VIABLE',
+      'CHALLENGED',
+      'DISMISSED',
+      'PRECEDENT',
+    ] as const;
+
+    const verdicts = ['VIABLE', 'CHALLENGED', 'FATAL_KILL', 'NEEDS_EVIDENCE'] as const;
+    const counts = [0, 1] as const;
+
+    for (const currentState of states) {
+      for (const verdict of verdicts) {
+        for (const verifiedExhibitCount of counts) {
+          for (const openCriticalEvidenceChallenges of counts) {
+            for (const openCriticalKillCriteria of counts) {
+              const nextState = resolveNextStateAfterEvaluation({
+                currentState,
+                verdict,
+                verifiedExhibitCount,
+                openCriticalEvidenceChallenges,
+                openCriticalKillCriteria,
+              });
+
+              const check =
+                nextState === currentState
+                  ? { allowed: true }
+                  : canTransitionCase(currentState, nextState, {
+                      actor: 'system',
+                      verifiedExhibitCount,
+                      openCriticalEvidenceChallenges,
+                      hasFatalKillVerdict: verdict === 'FATAL_KILL',
+                      hasChallengedVerdict:
+                        verdict === 'CHALLENGED' || openCriticalKillCriteria > 0,
+                    });
+
+              expect(
+                check.allowed,
+                `${currentState} -> ${nextState} (verdict=${verdict}, exh=${verifiedExhibitCount}, ev=${openCriticalEvidenceChallenges}, kc=${openCriticalKillCriteria})`,
+              ).toBe(true);
+            }
+          }
+        }
+      }
+    }
+  });
 });

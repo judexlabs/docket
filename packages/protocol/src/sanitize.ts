@@ -1,10 +1,12 @@
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
-
-const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
-
 const SAFE_LANGUAGE_RE = /^[a-zA-Z0-9_+-]{1,32}$/;
 
 const MAX_DEPTH = 32;
+
+const MAX_NODES = 1000;
+
+const MAX_RAW_TEXT_CHARS = 100_000;
+
+const MAX_RAW_HREF_CHARS = 4096;
 
 const DEFAULT_MAX_CHARS = 10_000;
 
@@ -51,34 +53,132 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function stripControlChars(text: string) {
-  let out = '';
+function endsWithTail(out: string[], tail: string) {
+  if (out.length < tail.length) {
+    return false;
+  }
 
-  for (const ch of text) {
-    const code = ch.charCodeAt(0);
+  const offset = out.length - tail.length;
 
-    const isControl =
-      code <= 8 || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127;
-
-    if (!isControl) {
-      out += ch;
+  for (let index = 0; index < tail.length; index += 1) {
+    if (out[offset + index] !== tail[index]) {
+      return false;
     }
   }
 
-  return out;
+  return true;
+}
+
+function reassembledCommentAdvance(out: string[], text: string, pos: number) {
+  if (endsWithTail(out, '<!-') && text.startsWith('-', pos)) {
+    return { popCount: 3, advance: 1 };
+  }
+
+  if (endsWithTail(out, '<!') && text.startsWith('--', pos)) {
+    return { popCount: 2, advance: 2 };
+  }
+
+  if (endsWithTail(out, '<') && text.startsWith('!--', pos)) {
+    return { popCount: 1, advance: 3 };
+  }
+
+  return null;
+}
+
+function stripHtmlCommentsLinear(text: string) {
+  const out: string[] = [];
+  let inComment = false;
+  let index = 0;
+
+  while (index < text.length) {
+    if (!inComment) {
+      if (text.startsWith('<!--', index)) {
+        inComment = true;
+
+        index += 4;
+
+        continue;
+      }
+
+      out.push(text[index] ?? '');
+
+      index += 1;
+
+      continue;
+    }
+
+    let closeAdvance = 0;
+
+    if (text.startsWith('-->', index)) {
+      closeAdvance = 3;
+    } else if (text.startsWith('--!>', index)) {
+      closeAdvance = 4;
+    }
+
+    if (closeAdvance === 0) {
+      index += 1;
+
+      continue;
+    }
+
+    const nextIndex = index + closeAdvance;
+    const reassembled = reassembledCommentAdvance(out, text, nextIndex);
+
+    if (reassembled !== null) {
+      out.length -= reassembled.popCount;
+
+      index = nextIndex + reassembled.advance;
+
+      continue;
+    }
+
+    inComment = false;
+
+    index = nextIndex;
+  }
+
+  return out.join('');
+}
+
+function isStrippedCodePoint(code: number) {
+  if (code <= 8 || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127) {
+    return true;
+  }
+
+  if (code === 0x00ad || code === 0x034f || code === 0x061c || code === 0x180e || code === 0xfeff) {
+    return true;
+  }
+
+  if (
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x2069)
+  ) {
+    return true;
+  }
+
+  return code >= 0xe0000 && code <= 0xe007f;
+}
+
+function stripControlAndInvisibleChars(text: string) {
+  const out: string[] = [];
+
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+
+    if (!isStrippedCodePoint(code)) {
+      out.push(ch);
+    }
+  }
+
+  return out.join('');
 }
 
 export function stripInvisibleAndComments(text: string) {
-  let current = text.replaceAll('\r\n', '\n');
-  let previous = '';
+  const normalized = text.replaceAll('\r\n', '\n');
+  const withoutComments = stripHtmlCommentsLinear(normalized);
 
-  while (current !== previous) {
-    previous = current;
-
-    current = current.replace(HTML_COMMENT_RE, '');
-  }
-
-  return stripControlChars(current.replace(INVISIBLE_CHARS_RE, ''));
+  return stripControlAndInvisibleChars(withoutComments);
 }
 
 function sanitizeHref(raw: unknown) {
@@ -86,7 +186,8 @@ function sanitizeHref(raw: unknown) {
     return null;
   }
 
-  const cleaned = stripInvisibleAndComments(raw).trim();
+  const capped = raw.length > MAX_RAW_HREF_CHARS ? raw.slice(0, MAX_RAW_HREF_CHARS) : raw;
+  const cleaned = stripInvisibleAndComments(capped).trim();
 
   if (cleaned.length === 0 || cleaned.length > 2048) {
     return null;
@@ -161,6 +262,7 @@ function sanitizeAttrs(nodeType: string, rawAttrs: unknown) {
 
 type Budget = {
   remaining: number;
+  processedNodes: number;
 };
 
 function sanitizeNode(
@@ -168,9 +270,16 @@ function sanitizeNode(
   depth: number,
   budget: Budget,
 ): { node: TiptapNode; text: string } | null {
-  if (depth > MAX_DEPTH || budget.remaining <= 0 || !isRecord(raw)) {
+  if (
+    depth > MAX_DEPTH ||
+    budget.remaining <= 0 ||
+    budget.processedNodes >= MAX_NODES ||
+    !isRecord(raw)
+  ) {
     return null;
   }
+
+  budget.processedNodes += 1;
 
   const nodeType = raw['type'];
 
@@ -193,7 +302,12 @@ function sanitizeNode(
       return null;
     }
 
-    const cleaned = stripInvisibleAndComments(raw['text']);
+    const capped =
+      raw['text'].length > MAX_RAW_TEXT_CHARS
+        ? raw['text'].slice(0, MAX_RAW_TEXT_CHARS)
+        : raw['text'];
+
+    const cleaned = stripInvisibleAndComments(capped);
 
     if (cleaned.length === 0) {
       return null;
@@ -221,7 +335,7 @@ function sanitizeNode(
   const textParts: string[] = [];
 
   for (const child of rawChildren) {
-    if (budget.remaining <= 0) {
+    if (budget.remaining <= 0 || budget.processedNodes >= MAX_NODES) {
       break;
     }
 
@@ -238,34 +352,32 @@ function sanitizeNode(
       }
 
       budget.remaining -= 1;
-
-      textParts.push('\n');
     }
 
     const result = sanitizeNode(child, depth + 1, budget);
 
-    if (result !== null) {
+    if (result !== null && result.text.length > 0) {
+      if (needsSeparator) {
+        textParts.push('\n');
+      }
+
       children.push(result.node);
 
-      if (result.text.length > 0) {
-        textParts.push(result.text);
-      }
+      textParts.push(result.text);
     } else if (needsSeparator) {
       budget.remaining += 1;
-
-      textParts.pop();
     }
   }
 
+  if (children.length === 0 || textParts.length === 0) {
+    return null;
+  }
+
   const attrs = sanitizeAttrs(nodeType, raw['attrs']);
-  const node: TiptapNode = { type: nodeType };
+  const node: TiptapNode = { type: nodeType, content: children };
 
   if (attrs !== undefined) {
     node.attrs = attrs;
-  }
-
-  if (children.length > 0) {
-    node.content = children;
   }
 
   return { node, text: textParts.join('') };
@@ -287,12 +399,12 @@ export function sanitizeTiptapDoc(input: unknown, opts?: { maxChars?: number }) 
   }
 
   const rawContent = Array.isArray(input['content']) ? input['content'] : [];
-  const budget: Budget = { remaining: maxChars };
+  const budget: Budget = { remaining: maxChars, processedNodes: 0 };
   const content: TiptapNode[] = [];
   const textParts: string[] = [];
 
   for (const child of rawContent) {
-    if (budget.remaining <= 0) {
+    if (budget.remaining <= 0 || budget.processedNodes >= MAX_NODES) {
       break;
     }
 
@@ -304,22 +416,20 @@ export function sanitizeTiptapDoc(input: unknown, opts?: { maxChars?: number }) 
       }
 
       budget.remaining -= 1;
-
-      textParts.push('\n');
     }
 
     const result = sanitizeNode(child, 1, budget);
 
-    if (result !== null) {
+    if (result !== null && result.text.length > 0) {
+      if (needsSeparator) {
+        textParts.push('\n');
+      }
+
       content.push(result.node);
 
-      if (result.text.length > 0) {
-        textParts.push(result.text);
-      }
+      textParts.push(result.text);
     } else if (needsSeparator) {
       budget.remaining += 1;
-
-      textParts.pop();
     }
   }
 

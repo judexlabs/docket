@@ -144,4 +144,54 @@ describe('tiptap sanitizer and invisible character stripper', () => {
     expect(result.plainText.length).toBeLessThanOrEqual(12);
     expect(result.plainText).toBe('1234567890\na');
   });
+
+  it('handles bang comment closers, unclosed comments, and extended invisible Unicode', () => {
+    expect(stripInvisibleAndComments('A<!-- evil --!>B')).toBe('AB');
+    expect(stripInvisibleAndComments('A<!-- unclosed')).toBe('A');
+
+    expect(stripInvisibleAndComments('X\u00AD\u034F\u061C\u180E\u{E0001}\u{E0061}\u{E007F}Y')).toBe(
+      'XY',
+    );
+  });
+
+  it('scans adversarial repeated comment openers linearly without hanging', () => {
+    const payload = '<!--'.repeat(20_000);
+
+    expect(stripInvisibleAndComments(payload)).toBe('');
+  });
+
+  it('drops empty and stripped-only paragraphs without consuming separator budget or exceeding node cap', () => {
+    const doc = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [] },
+        {
+          type: 'paragraph',
+          content: [{ type: 'script', content: [{ type: 'text', text: 'x' }] }],
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: '\u200B<!-- hidden -->' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'First' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: '\uFEFF' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Second' }] },
+      ],
+    };
+
+    const result = sanitizeTiptapDoc(doc, { maxChars: 20 });
+
+    expect(result.plainText).toBe('First\nSecond');
+    expect(result.json.content).toHaveLength(2);
+
+    const flood = {
+      type: 'doc',
+      content: Array.from({ length: 10_000 }, () => ({
+        type: 'paragraph',
+        content: [{ type: 'text', text: '\u200B' }],
+      })),
+    };
+
+    const floodResult = sanitizeTiptapDoc(flood);
+
+    expect(floodResult.json.content).toEqual([]);
+    expect(floodResult.plainText).toBe('');
+  });
 });

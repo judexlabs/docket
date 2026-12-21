@@ -116,11 +116,12 @@ export function formatMcpCasePayload(caseData: McpCaseInput, opts?: { nonce?: st
 
   return {
     contentTrust: envelope.contentTrust,
+    content_trust: envelope.contentTrust,
     delimiter: envelope.delimiter,
     notice: envelope.notice,
     id: caseData.id,
-    slug: caseData.slug,
-    category: caseData.category,
+    slug: wrap(caseData.slug),
+    category: wrap(caseData.category),
     lifecycleState: caseData.lifecycleState,
     qualityTier: caseData.qualityTier,
     title: wrap(caseData.title),
@@ -129,10 +130,12 @@ export function formatMcpCasePayload(caseData: McpCaseInput, opts?: { nonce?: st
     bodyText: caseData.bodyText !== undefined ? wrap(caseData.bodyText) : undefined,
     exhibits: caseData.exhibits.map((exhibit) => ({
       ...exhibit,
+      sourceUrl: wrap(exhibit.sourceUrl),
       excerptText: wrap(exhibit.excerptText),
     })),
     challenges: caseData.challenges.map((challenge) => ({
       ...challenge,
+      riskCode: wrap(challenge.riskCode),
       rationale: wrap(challenge.rationale),
     })),
     evaluations: caseData.evaluations.map((evaluation) => ({
@@ -140,6 +143,7 @@ export function formatMcpCasePayload(caseData: McpCaseInput, opts?: { nonce?: st
       summary: wrap(evaluation.summary),
       killCriteria: evaluation.killCriteria.map((criterion) => ({
         ...criterion,
+        code: wrap(criterion.code),
         statement: wrap(criterion.statement),
       })),
       evidenceLedger: evaluation.evidenceLedger.map((entry) => ({
@@ -150,6 +154,8 @@ export function formatMcpCasePayload(caseData: McpCaseInput, opts?: { nonce?: st
     precedents: caseData.precedents.map((precedent) => ({
       ...precedent,
       name: wrap(precedent.name),
+      repoUrl: precedent.repoUrl !== undefined ? wrap(precedent.repoUrl) : undefined,
+      liveUrl: precedent.liveUrl !== undefined ? wrap(precedent.liveUrl) : undefined,
       summary: wrap(precedent.summary),
     })),
   };

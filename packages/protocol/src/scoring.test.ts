@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { CaseExportSchema, ChallengeInputSchema, EvidenceLedgerEntrySchema } from './schemas.ts';
+import {
+  CaseExportSchema,
+  ChallengeInputSchema,
+  EvidenceLedgerEntrySchema,
+  ExhibitInputSchema,
+  PrecedentInputSchema,
+} from './schemas.ts';
 import { EPOCH_2026, computeCaseScores, computeHeatScore, computeQualityTier } from './scoring.ts';
 
 describe('scoring and evidence contracts', () => {
@@ -171,5 +177,49 @@ describe('scoring and evidence contracts', () => {
     });
 
     expect(computed.composite).toBe(55);
+  });
+
+  it('rejects unsafe schemes and private hosts in exhibit and precedent URL schemas', () => {
+    expect(
+      ExhibitInputSchema.safeParse({
+        signalType: 'OPEN_ISSUE',
+        sourceUrl: 'http://github.com/org/repo/issues/1',
+        excerptText: 'Valid excerpt',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      ExhibitInputSchema.safeParse({
+        signalType: 'OPEN_ISSUE',
+        sourceUrl: 'https://127.0.0.1/internal',
+        excerptText: 'Valid excerpt',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      PrecedentInputSchema.safeParse({
+        name: 'Unsafe precedent',
+        repoUrl: 'javascript:alert(1)',
+        outcome: 'IN_PROGRESS',
+        summary: 'A summary that is long enough.',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      PrecedentInputSchema.safeParse({
+        name: 'Private precedent',
+        liveUrl: 'https://169.254.169.254/latest/meta-data',
+        outcome: 'SHIPPED_ACTIVE',
+        summary: 'A summary that is long enough.',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      PrecedentInputSchema.safeParse({
+        name: 'Valid precedent',
+        outcome: 'IN_PROGRESS',
+        summary: 'A summary that is long enough.',
+      }).success,
+    ).toBe(true);
   });
 });
