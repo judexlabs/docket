@@ -14,6 +14,7 @@ import {
 } from '@judexlabs/docket-protocol';
 import { describe, expect, it } from 'vite-plus/test';
 import * as schema from './schema.ts';
+import { buildSeedSql } from './seed-sql.ts';
 import { buildSeedData } from './seed.ts';
 
 const MIGRATION_PATH = resolve(import.meta.dirname, 'migrations/0000_init.sql');
@@ -265,73 +266,26 @@ describe('buildSeedData contract', () => {
 });
 
 describe('0000_init.sql migration', () => {
-  it('applies cleanly in sqlite with FTS5 triggers and enum CHECK constraints', () => {
+  it('loads all 9 seeded tables via buildSeedSql and enforces FTS5 sync and CHECK constraints', () => {
     const db = createMigratedDatabase();
 
     const seed = buildSeedData();
 
-    const insertUser = db.prepare(
-      `INSERT INTO user (id, name, email, email_verified, image, handle, reputation_score, role, banned, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
+    db.exec(buildSeedSql());
 
-    for (const u of seed.users) {
-      insertUser.run(
-        u.id,
-        u.name,
-        u.email,
-        u.emailVerified ? 1 : 0,
-        u.image,
-        u.handle,
-        u.reputationScore,
-        u.role,
-        u.banned ? 1 : 0,
-        u.createdAt,
-        u.updatedAt,
-      );
-    }
+    const countRow = (table: string) =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM \`${table}\``).get() as { n: number }).n;
 
-    const insertCase = db.prepare(
-      `INSERT INTO cases (
-        id, slug, author_id, title, one_liner, target_persona, category, body_json, body_text,
-        lifecycle_state, quality_tier, score_composite, score_evidence, score_market, score_moat, score_risk,
-        heat_score, exhibit_count, verified_exhibit_count, challenge_count, comment_count, precedent_count,
-        vote_score, hidden_at, hidden_reason, deleted_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-
-    for (const c of seed.cases) {
-      insertCase.run(
-        c.id,
-        c.slug,
-        c.authorId,
-        c.title,
-        c.oneLiner,
-        c.targetPersona,
-        c.category,
-        c.bodyJson,
-        c.bodyText,
-        c.lifecycleState,
-        c.qualityTier,
-        c.scoreComposite,
-        c.scoreEvidence,
-        c.scoreMarket,
-        c.scoreMoat,
-        c.scoreRisk,
-        c.heatScore,
-        c.exhibitCount,
-        c.verifiedExhibitCount,
-        c.challengeCount,
-        c.commentCount,
-        c.precedentCount,
-        c.voteScore,
-        c.hiddenAt,
-        c.hiddenReason,
-        c.deletedAt,
-        c.createdAt,
-        c.updatedAt,
-      );
-    }
+    expect(countRow('user')).toBe(seed.users.length);
+    expect(countRow('cases')).toBe(seed.cases.length);
+    expect(countRow('cases_fts')).toBe(seed.cases.length);
+    expect(countRow('exhibits')).toBe(seed.exhibits.length);
+    expect(countRow('challenges')).toBe(seed.challenges.length);
+    expect(countRow('evaluations')).toBe(seed.evaluations.length);
+    expect(countRow('comments')).toBe(seed.comments.length);
+    expect(countRow('precedents')).toBe(seed.precedents.length);
+    expect(countRow('case_votes')).toBe(seed.caseVotes.length);
+    expect(countRow('reputation_events')).toBe(seed.reputationEvents.length);
 
     const matches = db
       .prepare(
@@ -372,37 +326,66 @@ describe('0000_init.sql migration', () => {
 
     const sampleAuthor = seed.users[0]!;
 
+    const sampleCaseId = seed.cases[0]!.id;
+
+    const now = Date.now();
+
     expect(() =>
-      insertCase.run(
-        'bad_case',
-        'bad-case',
-        sampleAuthor.id,
-        'Bad lifecycle case',
-        'Should fail CHECK constraint on lifecycle_state.',
-        'Developers',
-        'devtools',
-        '{}',
-        'body',
-        'BOGUS_STATE',
-        'UNVERIFIED',
-        0,
-        0,
-        0,
-        0,
-        50,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        null,
-        null,
-        null,
-        Date.now(),
-        Date.now(),
-      ),
+      db
+        .prepare(
+          `INSERT INTO cases (
+            id, slug, author_id, title, one_liner, target_persona, category, body_json, body_text,
+            lifecycle_state, quality_tier, created_at, updated_at
+          ) VALUES ('bad_lifecycle', 'bad-lifecycle', ?, 'Bad case', 'Invalid lifecycle state test.', 'Devs', 'devtools', '{}', 'body', 'BOGUS_STATE', 'UNVERIFIED', ?, ?)`,
+        )
+        .run(sampleAuthor.id, now, now),
+    ).toThrow();
+
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO cases (
+            id, slug, author_id, title, one_liner, target_persona, category, body_json, body_text,
+            lifecycle_state, quality_tier, created_at, updated_at
+          ) VALUES ('bad_tier', 'bad-tier', ?, 'Bad tier', 'Invalid quality tier test.', 'Devs', 'devtools', '{}', 'body', 'FILED', 'GOLD', ?, ?)`,
+        )
+        .run(sampleAuthor.id, now, now),
+    ).toThrow();
+
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO exhibits (id, case_id, author_id, signal_type, source_url, excerpt_text, snapshot_sha256, verification_status, captured_at, created_at)
+           VALUES ('bad_exh', ?, ?, 'OPEN_ISSUE', 'https://example.org', 'Bad verification status.', '${'a'.repeat(64)}', 'MAYBE', ?, ?)`,
+        )
+        .run(sampleCaseId, sampleAuthor.id, now, now),
+    ).toThrow();
+
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO challenges (id, case_id, author_id, basis, risk_code, severity, rationale, linked_exhibit_ids_json, status, created_at)
+           VALUES ('bad_basis', ?, ?, 'RUMOR', 'RISK', 'HIGH', 'Invalid basis must fail check.', '[]', 'OPEN', ?)`,
+        )
+        .run(sampleCaseId, sampleAuthor.id, now),
+    ).toThrow();
+
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO challenges (id, case_id, author_id, basis, risk_code, severity, rationale, linked_exhibit_ids_json, status, created_at)
+           VALUES ('bad_status', ?, ?, 'HYPOTHESIS', 'RISK', 'HIGH', 'Invalid status must fail check.', '[]', 'IGNORED', ?)`,
+        )
+        .run(sampleCaseId, sampleAuthor.id, now),
+    ).toThrow();
+
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO precedents (id, case_id, author_id, name, outcome, summary, created_at)
+           VALUES ('bad_prc', ?, ?, 'bad-precedent', 'ABANDONED', 'Invalid outcome must fail check.', ?)`,
+        )
+        .run(sampleCaseId, sampleAuthor.id, now),
     ).toThrow();
 
     expect(() =>
@@ -411,16 +394,16 @@ describe('0000_init.sql migration', () => {
           `INSERT INTO daily_budgets (date_utc, resource, used_count, updated_at)
            VALUES ('2026-12-21', 'invalid_resource', 1, ?)`,
         )
-        .run(Date.now()),
+        .run(now),
     ).toThrow();
 
     expect(() =>
       db
         .prepare(
-          `INSERT INTO challenges (id, case_id, author_id, basis, risk_code, severity, rationale, linked_exhibit_ids_json, status, created_at)
-           VALUES ('bad_chl', ?, ?, 'RUMOR', 'RISK', 'HIGH', 'Invalid basis must fail check.', '[]', 'OPEN', ?)`,
+          `INSERT INTO case_votes (case_id, user_id, value, created_at)
+           VALUES (?, ?, 5, ?)`,
         )
-        .run(seed.cases[1]!.id, sampleAuthor.id, Date.now()),
+        .run(sampleCaseId, seed.users[2]!.id, now),
     ).toThrow();
   });
 });

@@ -33,14 +33,33 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.classList.toggle('dark', isDark);
 }
 
+function readStoredTheme() {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+
+    if (stored === 'light' || stored === 'dark' || stored === 'system') {
+      return stored satisfies ThemeMode;
+    }
+  } catch {
+    return 'system' satisfies ThemeMode;
+  }
+
+  return 'system' satisfies ThemeMode;
+}
+
+function writeStoredTheme(mode: ThemeMode) {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+  } catch {
+    return;
+  }
+}
+
 export function SiteHeader() {
   const [theme, setTheme] = useState<ThemeMode>('system');
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-
-    const initial: ThemeMode =
-      stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+    const initial = readStoredTheme();
 
     setTheme(initial);
 
@@ -49,9 +68,7 @@ export function SiteHeader() {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
 
     const onChange = () => {
-      const current = window.localStorage.getItem(THEME_STORAGE_KEY);
-
-      if (current === null || current === 'system') {
+      if (readStoredTheme() === 'system') {
         applyTheme('system');
       }
     };
@@ -66,7 +83,7 @@ export function SiteHeader() {
   function selectTheme(next: ThemeMode) {
     setTheme(next);
 
-    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    writeStoredTheme(next);
 
     applyTheme(next);
   }

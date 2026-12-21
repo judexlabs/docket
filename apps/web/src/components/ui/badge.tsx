@@ -12,7 +12,7 @@ export const badgeVariants = cva(
         outline: 'border-border bg-transparent text-ink',
         pass: 'border-pass/30 bg-pass/10 text-pass',
         warn: 'border-warn/30 bg-warn/10 text-warn',
-        accent: 'border-accent/35 bg-accent/10 text-accent',
+        accent: 'border-accent/35 bg-accent/10 text-accent-ink',
       },
     },
     defaultVariants: {

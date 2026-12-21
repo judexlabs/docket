@@ -13,7 +13,7 @@ export const buttonVariants = cva(
         outline: 'border border-border bg-transparent text-ink hover:bg-surface',
         ghost: 'text-ink hover:bg-surface-elevated',
         destructive: 'bg-accent-solid text-accent-foreground hover:opacity-90',
-        link: 'text-accent underline-offset-4 hover:underline',
+        link: 'text-accent-ink underline-offset-4 hover:underline',
       },
       size: {
         default: 'h-9 px-4 py-2',

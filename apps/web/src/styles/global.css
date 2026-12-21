@@ -16,6 +16,7 @@
   --border: #dcd8ce;
   --accent: #d93829;
   --accent-solid: #b92d20;
+  --accent-ink: #b92d20;
   --accent-foreground: #ffffff;
   --warn: #8a4f00;
   --pass: #126b41;
@@ -51,6 +52,7 @@
   --border: #2a2e38;
   --accent: #ea5444;
   --accent-solid: #b92d20;
+  --accent-ink: #ff8577;
   --accent-foreground: #ffffff;
   --warn: #e5a93c;
   --pass: #3dbe7a;
@@ -86,6 +88,7 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-solid: var(--accent-solid);
+  --color-accent-ink: var(--accent-ink);
   --color-accent-foreground: var(--accent-foreground);
   --color-warn: var(--warn);
   --color-pass: var(--pass);

@@ -1,3 +1,4 @@
+// WARNING: Keep schema.ts in sync with hand-authored ./migrations/*.sql (FTS5 + triggers).
 import { sql } from 'drizzle-orm';
 import {
   check,
