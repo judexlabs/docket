@@ -14,8 +14,14 @@
     {
       "binding": "DB",
       "database_name": "docket-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "fcb7ec43-e654-4011-903a-941574ba7272",
       "migrations_dir": "./src/db/migrations",
+    },
+  ],
+  "routes": [
+    {
+      "pattern": "docket.judexlabs.com",
+      "custom_domain": true,
     },
   ],
   "r2_buckets": [
@@ -35,6 +41,7 @@
     },
   ],
   "vars": {
+    "BETTER_AUTH_URL": "https://docket.judexlabs.com",
     "ENABLE_BROWSER_RUN": "false",
     "MAX_DAILY_BROWSER_RUNS": "20",
     "MAX_DAILY_WORKFLOW_RUNS": "200",
