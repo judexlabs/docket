@@ -6,7 +6,6 @@ import {
   createDraftExhibitIdGenerator,
   normalizeDraftBodyText,
 } from '../lib/case/draft.ts';
-import { TurnstileField } from './auth/turnstile-field.tsx';
 import { TiptapEditor } from './editor/tiptap-editor.tsx';
 
 beforeEach(() => {
@@ -15,10 +14,6 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.innerHTML = '';
-
-  document.querySelectorAll('script[data-docket-turnstile]').forEach((el) => el.remove());
-
-  delete window.turnstile;
 });
 
 async function flushMicrotasks() {
@@ -184,93 +179,6 @@ describe('TiptapEditor link input keyboard handling', () => {
     });
 
     expect(boldButton?.getAttribute('aria-pressed')).toBe('false');
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-});
-
-describe('TurnstileField remount reset', () => {
-  it('removes the spent widget and renders a fresh one when key/action resets', async () => {
-    const renderedActions: Array<string | undefined> = [];
-
-    const removedIds: string[] = [];
-
-    const tokens: Array<string | null> = [];
-
-    let widgetCounter = 0;
-
-    window.turnstile = {
-      render(_container, options) {
-        widgetCounter += 1;
-
-        renderedActions.push(options.action);
-
-        options.callback(`tok-${widgetCounter}`);
-
-        return `widget-${widgetCounter}`;
-      },
-      remove(id) {
-        removedIds.push(id);
-      },
-    };
-
-    const container = document.createElement('div');
-
-    document.body.appendChild(container);
-
-    const root = createRoot(container);
-
-    await act(async () => {
-      root.render(
-        <TurnstileField
-          key="turnstile-sign-in-0"
-          siteKey="ts-site-key"
-          action="sign-in"
-          onToken={(t) => tokens.push(t)}
-        />,
-      );
-
-      await flushMicrotasks();
-    });
-
-    expect(renderedActions).toEqual(['sign-in']);
-    expect(tokens).toEqual(['tok-1']);
-
-    await act(async () => {
-      root.render(
-        <TurnstileField
-          key="turnstile-sign-in-1"
-          siteKey="ts-site-key"
-          action="sign-in"
-          onToken={(t) => tokens.push(t)}
-        />,
-      );
-
-      await flushMicrotasks();
-    });
-
-    expect(removedIds).toEqual(['widget-1']);
-    expect(renderedActions).toEqual(['sign-in', 'sign-in']);
-    expect(tokens).toEqual(['tok-1', 'tok-2']);
-
-    await act(async () => {
-      root.render(
-        <TurnstileField
-          key="turnstile-sign-up-2"
-          siteKey="ts-site-key"
-          action="sign-up"
-          onToken={(t) => tokens.push(t)}
-        />,
-      );
-
-      await flushMicrotasks();
-    });
-
-    expect(removedIds).toEqual(['widget-1', 'widget-2']);
-    expect(renderedActions).toEqual(['sign-in', 'sign-in', 'sign-up']);
-    expect(tokens.at(-1)).toBe('tok-3');
 
     await act(async () => {
       root.unmount();

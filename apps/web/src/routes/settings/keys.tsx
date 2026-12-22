@@ -1,11 +1,16 @@
 import type { ApiKeyScope } from '@judexlabs/docket-protocol';
-import { Link, createFileRoute } from '@tanstack/react-router';
+import { Link, createFileRoute, useLocation } from '@tanstack/react-router';
 import { Check, ChevronDown, Copy, KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { z } from 'zod';
 import {
   ActiveKeysTable,
   type StoredKeySummary,
 } from '@/components/settings/active-keys-table.tsx';
+import {
+  ConnectedAccountsCard,
+  type LinkedAccountRecord,
+} from '@/components/settings/connected-accounts-card.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -23,8 +28,21 @@ import {
 } from '@/components/ui/dropdown-menu.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
+import { authClient } from '@/lib/auth-client.ts';
 import { createDocketRpcClient } from '@/lib/orpc-client.ts';
-import { loadViewerSession } from '@/server/web-loaders.ts';
+import type { SocialProviderId } from '@/lib/social-providers.ts';
+import { loadAuthPageConfig, loadViewerSession } from '@/server/web-loaders.ts';
+
+const optionalStringParam = z.preprocess(
+  (value) => (typeof value === 'string' ? value : undefined),
+  z.string().optional(),
+);
+
+const KeysSearchSchema = z
+  .object({
+    error: optionalStringParam,
+  })
+  .loose();
 
 const SCOPE_OPTIONS: ReadonlyArray<{ scope: ApiKeyScope; description: string }> = [
   { scope: 'cases:read', description: 'Read cases, exhibits, challenges, and evaluations' },
@@ -41,7 +59,43 @@ const EXPIRY_OPTIONS: ReadonlyArray<{ label: string; seconds: number | undefined
 ];
 
 function ApiKeysSettingsPage() {
-  const viewer = Route.useLoaderData();
+  const { viewer, authConfig } = Route.useLoaderData();
+
+  const searchStr = useLocation({ select: (location) => location.searchStr });
+
+  const initialErrorCode = new URLSearchParams(searchStr).get('error');
+
+  const listConnectedAccounts = useCallback(async () => {
+    const result = await authClient.listAccounts();
+
+    if (result.error) {
+      throw new Error(result.error.message ?? 'Could not load connected accounts.');
+    }
+
+    return (result.data ?? []).map((row) => ({
+      id: row.id,
+      providerId: row.providerId,
+      accountId: row.accountId,
+    })) satisfies LinkedAccountRecord[];
+  }, []);
+
+  const linkConnectedAccount = useCallback(async (providerId: SocialProviderId | 'oidc') => {
+    const result = await authClient.linkSocial({
+      provider: providerId,
+      callbackURL: '/settings/keys',
+      errorCallbackURL: '/settings/keys',
+    });
+
+    return { error: result.error ?? null };
+  }, []);
+
+  const unlinkConnectedAccount = useCallback(async (accountRowId: string) => {
+    const result = await authClient.unlinkAccount({
+      accountId: accountRowId,
+    });
+
+    return { error: result.error ?? null };
+  }, []);
 
   const [keys, setKeys] = useState<StoredKeySummary[]>([]);
 
@@ -239,6 +293,14 @@ function ApiKeysSettingsPage() {
         </CardContent>
       </Card>
 
+      <ConnectedAccountsCard
+        authConfig={authConfig}
+        initialErrorCode={initialErrorCode}
+        listAccounts={listConnectedAccounts}
+        linkAccount={linkConnectedAccount}
+        unlinkAccount={unlinkConnectedAccount}
+      />
+
       {error ? (
         <p
           role="alert"
@@ -378,6 +440,11 @@ function ApiKeysSettingsPage() {
 }
 
 export const Route = createFileRoute('/settings/keys')({
-  loader: () => loadViewerSession(),
+  validateSearch: KeysSearchSchema,
+  loader: async () => {
+    const [viewer, authConfig] = await Promise.all([loadViewerSession(), loadAuthPageConfig()]);
+
+    return { viewer, authConfig };
+  },
   component: ApiKeysSettingsPage,
 });
