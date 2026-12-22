@@ -3,11 +3,12 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ExecutionContext } from '@cloudflare/workers-types';
 import { describe, expect, it } from 'vite-plus/test';
-import { createAuth } from '../lib/auth.ts';
+import { createAuth, handleAuthApiRequest } from '../lib/auth.ts';
 import { clearOidcDiscoveryCache, fetchOidcDiscovery } from '../lib/oidc-discovery.ts';
 import { resolveAuthActor } from './auth-context.ts';
 import { type DocketEnv, getPublicAuthConfig, getSafeRedirectPath } from './env.ts';
 import { getExecutionContext, runWithExecutionContext } from './execution-context.ts';
+import { createTestUserSession } from './test-auth-helpers.ts';
 import { createTestD1 } from './test-sqlite-d1.ts';
 
 const TEST_SECRET = 'test-auth-secret-0123456789abcdef0123456789';
@@ -37,19 +38,41 @@ function createFakeExecutionContext() {
 }
 
 describe('createAuth configuration', () => {
-  it('omits GitHub OAuth, Turnstile, genericOAuth, and secondaryStorage when env vars are absent', () => {
+  it('uses pure social auth with no captcha plugin, no password auth, and strict linking rules', () => {
     const { d1 } = createTestD1();
 
     const auth = createAuth(createBaseEnv(d1));
 
     const pluginIds = (auth.options.plugins ?? []).map((plugin) => plugin.id);
 
+    expect(auth.options.emailAndPassword?.enabled).toBe(false);
     expect(auth.options.socialProviders?.github).toBeUndefined();
+    expect(auth.options.socialProviders?.google).toBeUndefined();
+    expect(auth.options.socialProviders?.discord).toBeUndefined();
+    expect(auth.options.socialProviders?.huggingface).toBeUndefined();
+
+    expect(auth.options.account?.accountLinking).toEqual({
+      enabled: true,
+      trustedProviders: [],
+      allowDifferentEmails: true,
+      allowUnlinkingAll: false,
+    });
+
     expect(pluginIds).not.toContain('captcha');
     expect(pluginIds).not.toContain('generic-oauth');
     expect(pluginIds).toContain('api-key');
     expect('secondaryStorage' in auth.options).toBe(false);
     expect(auth.options.advanced?.ipAddress?.ipAddressHeaders).toEqual(['cf-connecting-ip']);
+
+    expect(auth.options.rateLimit?.customRules?.['/sign-in/social']).toEqual({
+      window: 60,
+      max: 30,
+    });
+
+    expect(auth.options.rateLimit?.customRules?.['/link-social']).toEqual({
+      window: 60,
+      max: 20,
+    });
   });
 
   it('requires BETTER_AUTH_SECRET and fails closed when missing', () => {
@@ -60,13 +83,15 @@ describe('createAuth configuration', () => {
     );
   });
 
-  it('enables GitHub OAuth, Turnstile, and genericOAuth only when complete env sets are present', () => {
+  it('mounts all four social providers and genericOAuth only when complete credential pairs exist', () => {
     const { d1 } = createTestD1();
 
     const partial = createAuth(
       createBaseEnv(d1, {
         GITHUB_CLIENT_ID: 'gh-id-only',
-        TURNSTILE_SECRET_KEY: 'ts-secret-only',
+        GOOGLE_CLIENT_SECRET: 'google-secret-only',
+        DISCORD_CLIENT_ID: 'discord-id-only',
+        HUGGINGFACE_CLIENT_SECRET: 'hf-secret-only',
         OIDC_ISSUER_URL: 'https://sso.example.org',
         OIDC_CLIENT_ID: 'oidc-id-only',
       }),
@@ -75,18 +100,26 @@ describe('createAuth configuration', () => {
     const partialPluginIds = (partial.options.plugins ?? []).map((p) => p.id);
 
     expect(partial.options.socialProviders?.github).toBeUndefined();
+    expect(partial.options.socialProviders?.google).toBeUndefined();
+    expect(partial.options.socialProviders?.discord).toBeUndefined();
+    expect(partial.options.socialProviders?.huggingface).toBeUndefined();
     expect(partialPluginIds).not.toContain('captcha');
     expect(partialPluginIds).not.toContain('generic-oauth');
 
     const fullEnv = createBaseEnv(d1, {
       GITHUB_CLIENT_ID: 'gh-client-id',
       GITHUB_CLIENT_SECRET: 'gh-client-secret',
-      TURNSTILE_SITE_KEY: 'ts-site-key',
-      TURNSTILE_SECRET_KEY: 'ts-secret-key',
+      GOOGLE_CLIENT_ID: 'google-client-id',
+      GOOGLE_CLIENT_SECRET: 'google-client-secret',
+      DISCORD_CLIENT_ID: 'discord-client-id',
+      DISCORD_CLIENT_SECRET: 'discord-client-secret',
+      HUGGINGFACE_CLIENT_ID: 'hf-client-id',
+      HUGGINGFACE_CLIENT_SECRET: 'hf-client-secret',
       OIDC_ISSUER_URL: 'https://sso.example.org/',
       OIDC_CLIENT_ID: 'oidc-client-id',
       OIDC_CLIENT_SECRET: 'oidc-client-secret',
       OIDC_PROVIDER_NAME: 'Team SSO',
+      OIDC_ACCOUNT_URL: 'https://id.example.org/account',
       AI_API_KEY: 'ai-super-secret',
     });
 
@@ -94,12 +127,31 @@ describe('createAuth configuration', () => {
 
     const pluginIds = (fullAuth.options.plugins ?? []).map((p) => p.id);
 
-    expect(fullAuth.options.socialProviders?.github).toMatchObject({
+    expect(fullAuth.options.socialProviders?.github).toEqual({
       clientId: 'gh-client-id',
       clientSecret: 'gh-client-secret',
+      disableSignUp: false,
     });
 
-    expect(pluginIds).toContain('captcha');
+    expect(fullAuth.options.socialProviders?.google).toEqual({
+      clientId: 'google-client-id',
+      clientSecret: 'google-client-secret',
+      disableSignUp: false,
+    });
+
+    expect(fullAuth.options.socialProviders?.discord).toEqual({
+      clientId: 'discord-client-id',
+      clientSecret: 'discord-client-secret',
+      disableSignUp: false,
+    });
+
+    expect(fullAuth.options.socialProviders?.huggingface).toEqual({
+      clientId: 'hf-client-id',
+      clientSecret: 'hf-client-secret',
+      disableSignUp: false,
+    });
+
+    expect(pluginIds).not.toContain('captcha');
     expect(pluginIds).toContain('generic-oauth');
 
     const genericPlugin = (fullAuth.options.plugins ?? []).find((p) => p.id === 'generic-oauth') as
@@ -122,20 +174,24 @@ describe('createAuth configuration', () => {
 
     expect(publicConfig).toEqual({
       signupsEnabled: true,
-      turnstileSiteKey: 'ts-site-key',
-      providers: {
-        email: true,
-        github: true,
-        oidc: {
-          enabled: true,
-          providerId: 'oidc',
-          name: 'Team SSO',
-        },
+      socialProviders: [
+        { id: 'github', label: 'GitHub', tier: 'primary' },
+        { id: 'google', label: 'Google', tier: 'primary' },
+        { id: 'discord', label: 'Discord', tier: 'secondary' },
+        { id: 'huggingface', label: 'Hugging Face', tier: 'secondary' },
+      ],
+      oidc: {
+        enabled: true,
+        providerId: 'oidc',
+        name: 'Team SSO',
+        accountUrl: 'https://id.example.org/account',
       },
     });
 
     expect(serialized).not.toContain('gh-client-secret');
-    expect(serialized).not.toContain('ts-secret-key');
+    expect(serialized).not.toContain('google-client-secret');
+    expect(serialized).not.toContain('discord-client-secret');
+    expect(serialized).not.toContain('hf-client-secret');
     expect(serialized).not.toContain('oidc-client-secret');
     expect(serialized).not.toContain(TEST_SECRET);
     expect(serialized).not.toContain('ai-super-secret');
@@ -157,16 +213,20 @@ describe('createAuth configuration', () => {
     expect(await pending[0]).toBe('done');
   });
 
-  it('returns 403 when ENABLE_SIGNUPS=false and disables OAuth signups', async () => {
+  it('sets disableSignUp on all social providers and OIDC when ENABLE_SIGNUPS=false', () => {
     const { d1 } = createTestD1();
 
     const auth = createAuth(
       createBaseEnv(d1, {
         ENABLE_SIGNUPS: 'false',
-        TURNSTILE_SITE_KEY: 'ts-site-key',
-        TURNSTILE_SECRET_KEY: 'ts-secret-key',
         GITHUB_CLIENT_ID: 'gh-id',
         GITHUB_CLIENT_SECRET: 'gh-secret',
+        GOOGLE_CLIENT_ID: 'google-id',
+        GOOGLE_CLIENT_SECRET: 'google-secret',
+        DISCORD_CLIENT_ID: 'discord-id',
+        DISCORD_CLIENT_SECRET: 'discord-secret',
+        HUGGINGFACE_CLIENT_ID: 'hf-id',
+        HUGGINGFACE_CLIENT_SECRET: 'hf-secret',
         OIDC_ISSUER_URL: 'https://sso.example.org/.well-known/openid-configuration',
         OIDC_CLIENT_ID: 'oidc-id',
         OIDC_CLIENT_SECRET: 'oidc-secret',
@@ -177,8 +237,11 @@ describe('createAuth configuration', () => {
 
     clearOidcDiscoveryCache();
 
-    expect(auth.options.emailAndPassword?.disableSignUp).toBe(true);
+    expect(auth.options.emailAndPassword?.enabled).toBe(false);
     expect(auth.options.socialProviders?.github?.disableSignUp).toBe(true);
+    expect(auth.options.socialProviders?.google?.disableSignUp).toBe(true);
+    expect(auth.options.socialProviders?.discord?.disableSignUp).toBe(true);
+    expect(auth.options.socialProviders?.huggingface?.disableSignUp).toBe(true);
 
     const genericPlugin = (auth.options.plugins ?? []).find((p) => p.id === 'generic-oauth') as
       | { options?: { config?: Array<Record<string, unknown>> } }
@@ -189,24 +252,47 @@ describe('createAuth configuration', () => {
     );
 
     expect(genericPlugin?.options?.config?.[0]?.disableSignUp).toBe(true);
-
-    const res = await auth.handler(
-      new Request('http://localhost:3000/api/auth/sign-up/email', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          email: 'blocked@example.org',
-          password: 'strong-password-12345',
-          name: 'Blocked User',
-        }),
-      }),
-    );
-
-    expect(res.status).toBe(403);
   });
 
-  it('skips OIDC discovery on resolveAuthActor and caches/bounds real discovery fetches', async () => {
+  it('returns 404 on removed password auth endpoints including trailing slashes', async () => {
     const { d1 } = createTestD1();
+
+    const env = createBaseEnv(d1, { ENABLE_SIGNUPS: 'false' });
+
+    const paths = [
+      '/api/auth/sign-up/email',
+      '/api/auth/sign-up/email/',
+      '/api/auth/sign-in/email',
+      '/api/auth/sign-in/email/',
+      '/api/auth/request-password-reset',
+      '/api/auth/request-password-reset/',
+    ];
+
+    for (const path of paths) {
+      const res = await handleAuthApiRequest(
+        new Request(`http://localhost:3000${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'blocked@example.org',
+            password: 'strong-password-12345',
+            name: 'Blocked User',
+          }),
+        }),
+        env,
+      );
+
+      expect(res.status, path).toBe(404);
+
+      expect(await res.json(), path).toEqual({
+        code: 'NOT_FOUND',
+        message: 'Not found.',
+      });
+    }
+  });
+
+  it('skips OIDC discovery on resolveAuthActor, list-accounts, and unlink-account', async () => {
+    const { sqlite, d1 } = createTestD1();
 
     let discoveryHits = 0;
 
@@ -252,34 +338,27 @@ describe('createAuth configuration', () => {
         OIDC_CLIENT_SECRET: 'oidc-client-secret',
       });
 
-      const auth = createAuth(env, undefined, { includeOidc: false });
-
-      const signUpRes = await auth.handler(
-        new Request('http://localhost:3000/api/auth/sign-up/email', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            email: 'nodiscovery@example.org',
-            password: 'strong-password-12345',
-            name: 'No Discovery',
-          }),
-        }),
+      const seeded = await createTestUserSession(
+        env,
+        {
+          email: 'nodiscovery@example.org',
+          name: 'No Discovery',
+          providerId: 'github',
+          providerAccountId: 'gh-nd-1',
+        },
+        sqlite,
       );
 
-      expect(signUpRes.status).toBe(200);
-
-      const cookie = (signUpRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-
-      const signUpBody = (await signUpRes.json()) as { user: { id: string } };
+      const auth = createAuth(env, undefined, { includeOidc: false });
 
       const apiKey = await auth.api.createApiKey({
-        body: { name: 'no-discovery-key', userId: signUpBody.user.id },
+        body: { name: 'no-discovery-key', userId: seeded.userId },
       });
 
       const anonActor = await resolveAuthActor(new Request('http://localhost:3000/api/rpc'), env);
 
       const cookieActor = await resolveAuthActor(
-        new Request('http://localhost:3000/api/rpc', { headers: { cookie } }),
+        new Request('http://localhost:3000/api/rpc', { headers: { cookie: seeded.cookie } }),
         env,
       );
 
@@ -290,9 +369,32 @@ describe('createAuth configuration', () => {
         env,
       );
 
+      const listRes = await handleAuthApiRequest(
+        new Request('http://localhost:3000/api/auth/list-accounts', {
+          method: 'GET',
+          headers: { cookie: seeded.cookie },
+        }),
+        env,
+      );
+
+      const unlinkRes = await handleAuthApiRequest(
+        new Request('http://localhost:3000/api/auth/unlink-account', {
+          method: 'POST',
+          headers: {
+            cookie: seeded.cookie,
+            origin: 'http://localhost:3000',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ accountId: seeded.accountRowId }),
+        }),
+        env,
+      );
+
       expect(anonActor).toBeNull();
       expect(cookieActor?.via).toBe('session');
       expect(keyActor?.via).toBe('api_key');
+      expect(listRes.status).toBe(200);
+      expect(unlinkRes.status).toBe(400);
       expect(discoveryHits).toBe(0);
 
       const oidcAuthFirst = createAuth(env, undefined, { includeOidc: true });
@@ -350,7 +452,7 @@ describe('createAuth configuration', () => {
     expect(timedOut).toBeNull();
   });
 
-  it('prevents self-assigned roles/reputation, bootstraps admin email, and blocks banned users', async () => {
+  it('prevents self-assigned roles/reputation, bootstraps verified admin only, and blocks banned users', async () => {
     const { sqlite, d1 } = createTestD1();
 
     const env = createBaseEnv(d1, { DOCKET_BOOTSTRAP_ADMIN_EMAIL: 'Admin@Example.org' });
@@ -363,26 +465,23 @@ describe('createAuth configuration', () => {
     expect(fields?.banned?.input).toBe(false);
     expect(fields?.reputationScore?.input).toBe(false);
 
-    const normalRes = await auth.handler(
-      new Request('http://localhost:3000/api/auth/sign-up/email', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          email: 'member@example.org',
-          password: 'strong-password-12345',
-          name: 'Normal Member',
-          role: 'admin',
-          banned: false,
-          reputationScore: 9999,
-        }),
-      }),
+    const ctx = await auth.$context;
+
+    const normalUser = await ctx.internalAdapter.createUser(
+      {
+        email: 'member@example.org',
+        name: 'Normal Member',
+        emailVerified: true,
+        role: 'admin',
+        banned: true,
+        reputationScore: 9999,
+      } as Parameters<typeof ctx.internalAdapter.createUser>[0],
+      { method: 'oauth' },
     );
 
-    expect(normalRes.status).toBe(200);
-
     const normalRow = sqlite
-      .prepare('SELECT id, handle, role, banned, reputation_score FROM user WHERE email = ?')
-      .get('member@example.org') as {
+      .prepare('SELECT id, handle, role, banned, reputation_score FROM user WHERE id = ?')
+      .get(normalUser.id) as {
       id: string;
       handle: string;
       role: string;
@@ -394,32 +493,6 @@ describe('createAuth configuration', () => {
     expect(normalRow.banned).toBe(0);
     expect(normalRow.reputation_score).toBe(0);
     expect(normalRow.handle.length).toBeGreaterThanOrEqual(3);
-
-    const unverifiedAdminAttempt = await auth.handler(
-      new Request('http://localhost:3000/api/auth/sign-up/email', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          email: 'admin@example.org',
-          password: 'strong-password-12345',
-          name: 'Unverified Admin Attempt',
-          emailVerified: true,
-        }),
-      }),
-    );
-
-    expect(unverifiedAdminAttempt.status).toBe(200);
-
-    const unverifiedAdminRow = sqlite
-      .prepare('SELECT role, email_verified FROM user WHERE email = ?')
-      .get('admin@example.org') as { role: string; email_verified: number };
-
-    expect(unverifiedAdminRow.email_verified).toBe(0);
-    expect(unverifiedAdminRow.role).toBe('user');
-
-    sqlite.prepare('DELETE FROM user WHERE email = ?').run('admin@example.org');
-
-    const ctx = await auth.$context;
 
     const verifiedAdmin = await ctx.internalAdapter.createUser(
       {
@@ -436,12 +509,16 @@ describe('createAuth configuration', () => {
 
     expect(verifiedAdminRow.role).toBe('admin');
 
-    const memberCookie = (normalRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+    const memberSession = await createTestUserSession(
+      env,
+      { email: 'active@example.org', name: 'Active Member', providerId: 'github' },
+      sqlite,
+    );
 
     const memberKey = await auth.api.createApiKey({
       body: {
         name: 'scoped-key',
-        userId: normalRow.id,
+        userId: memberSession.userId,
         permissions: { docket: ['cases:read', 'mcp:read'] },
       },
     });
@@ -459,7 +536,7 @@ describe('createAuth configuration', () => {
     const badKeyWithCookie = await resolveAuthActor(
       new Request('http://localhost:3000/api/mcp', {
         headers: {
-          cookie: memberCookie,
+          cookie: memberSession.cookie,
           'x-api-key': 'dk_invalid_key',
         },
       }),
@@ -471,7 +548,7 @@ describe('createAuth configuration', () => {
     const nonApiKeyBearer = await resolveAuthActor(
       new Request('http://localhost:3000/api/rpc', {
         headers: {
-          cookie: memberCookie,
+          cookie: memberSession.cookie,
           authorization: 'Bearer not_a_docket_key',
         },
       }),
@@ -480,10 +557,12 @@ describe('createAuth configuration', () => {
 
     expect(nonApiKeyBearer?.via).toBe('session');
 
-    sqlite.prepare('UPDATE user SET banned = 1 WHERE id = ?').run(normalRow.id);
+    sqlite.prepare('UPDATE user SET banned = 1 WHERE id = ?').run(memberSession.userId);
 
     const bannedCookieActor = await resolveAuthActor(
-      new Request('http://localhost:3000/api/rpc', { headers: { cookie: memberCookie } }),
+      new Request('http://localhost:3000/api/rpc', {
+        headers: { cookie: memberSession.cookie },
+      }),
       env,
     );
 
@@ -497,24 +576,12 @@ describe('createAuth configuration', () => {
     expect(bannedCookieActor).toBeNull();
     expect(bannedKeyActor).toBeNull();
 
-    const bannedSignIn = await auth.handler(
-      new Request('http://localhost:3000/api/auth/sign-in/email', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          email: 'member@example.org',
-          password: 'strong-password-12345',
-        }),
-      }),
-    );
-
-    expect(bannedSignIn.status).toBe(403);
-
     const bannedKeyCreate = await auth.handler(
       new Request('http://localhost:3000/api/auth/api-key/create', {
         method: 'POST',
         headers: {
-          cookie: memberCookie,
+          cookie: memberSession.cookie,
+          origin: 'http://localhost:3000',
           'content-type': 'application/json',
         },
         body: JSON.stringify({ name: 'should-fail' }),
@@ -524,7 +591,7 @@ describe('createAuth configuration', () => {
     const bannedKeyList = await auth.handler(
       new Request('http://localhost:3000/api/auth/api-key/list', {
         method: 'GET',
-        headers: { cookie: memberCookie },
+        headers: { cookie: memberSession.cookie },
       }),
     );
 

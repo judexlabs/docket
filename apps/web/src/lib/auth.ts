@@ -4,13 +4,13 @@ import type { ApiKeyScope } from '@judexlabs/docket-protocol';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { captcha } from 'better-auth/plugins/captcha';
 import { tanstackStartCookies } from 'better-auth/tanstack-start';
 import { eq } from 'drizzle-orm';
 import { createDb } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 import { type DocketEnv, isFlagEnabled } from '../server/env.ts';
 import { createCachedOidcPlugin } from './oidc-discovery.ts';
+import { resolveConfiguredSocialProviders } from './social-providers.ts';
 
 export const ALL_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   'cases:read',
@@ -118,30 +118,30 @@ async function resolveUniqueHandle(
   return `${base.slice(0, 17)}-${crypto.randomUUID().slice(0, 6)}`;
 }
 
-function createTurnstilePlugin(secretKey: string, signupsEnabled: boolean) {
-  const plugin = captcha({
-    provider: 'cloudflare-turnstile' as const,
-    secretKey,
-  });
+const OIDC_PATH_SEGMENTS = [
+  '/oauth2/',
+  '/callback/',
+  '/sign-in/oauth2',
+  '/sign-in/social',
+  '/link-social',
+];
 
-  return {
-    ...plugin,
-    onRequest: async (
-      request: Request,
-      ctx: Parameters<NonNullable<typeof plugin.onRequest>>[1],
-    ) => {
-      if (!signupsEnabled && new URL(request.url).pathname.includes('/sign-up')) {
-        return {
-          response: Response.json(
-            { message: 'Signups are currently disabled.', code: 'SIGNUPS_DISABLED' },
-            { status: 403 },
-          ),
-        };
-      }
+const REMOVED_PASSWORD_AUTH_PATHS = new Set([
+  '/api/auth/sign-up/email',
+  '/api/auth/sign-in/email',
+  '/api/auth/request-password-reset',
+]);
 
-      return plugin.onRequest(request, ctx);
-    },
-  };
+function normalizePathname(pathname: string) {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+}
+
+function isOidcAuthPath(pathname: string) {
+  return OIDC_PATH_SEGMENTS.some((segment) => pathname.includes(segment));
+}
+
+function isRemovedPasswordAuthPath(pathname: string) {
+  return REMOVED_PASSWORD_AUTH_PATHS.has(normalizePathname(pathname));
 }
 
 export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: CreateAuthOptions) {
@@ -159,26 +159,12 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
 
   const bootstrapAdminEmail = nonEmpty(env.DOCKET_BOOTSTRAP_ADMIN_EMAIL)?.toLowerCase() ?? null;
 
-  const githubClientId = nonEmpty(env.GITHUB_CLIENT_ID);
-
-  const githubClientSecret = nonEmpty(env.GITHUB_CLIENT_SECRET);
+  const configuredSocialProviders = resolveConfiguredSocialProviders(env, {
+    disableSignUp: !signupsEnabled,
+  });
 
   const socialProviders =
-    githubClientId && githubClientSecret
-      ? {
-          github: {
-            clientId: githubClientId,
-            clientSecret: githubClientSecret,
-            disableSignUp: !signupsEnabled,
-          },
-        }
-      : undefined;
-
-  const turnstileSiteKey = nonEmpty(env.TURNSTILE_SITE_KEY);
-
-  const turnstileSecretKey = nonEmpty(env.TURNSTILE_SECRET_KEY);
-
-  const turnstileEnabled = turnstileSiteKey !== null && turnstileSecretKey !== null;
+    Object.keys(configuredSocialProviders).length > 0 ? configuredSocialProviders : undefined;
 
   const oidcIssuerUrl = nonEmpty(env.OIDC_ISSUER_URL);
 
@@ -207,7 +193,6 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
         },
       },
     }),
-    ...(turnstileEnabled ? [createTurnstilePlugin(turnstileSecretKey, signupsEnabled)] : []),
     ...(oidcEnabled
       ? [
           createCachedOidcPlugin(
@@ -238,10 +223,17 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
       schema,
     }),
     emailAndPassword: {
-      enabled: true,
-      disableSignUp: !signupsEnabled,
+      enabled: false,
     },
     socialProviders,
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: [],
+        allowDifferentEmails: true,
+        allowUnlinkingAll: false,
+      },
+    },
     user: {
       additionalFields: {
         handle: {
@@ -274,6 +266,10 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
       storage: 'database',
       window: 60,
       max: 60,
+      customRules: {
+        '/sign-in/social': { window: 60, max: 30 },
+        '/link-social': { window: 60, max: 20 },
+      },
     },
     advanced: {
       ipAddress: {
@@ -289,12 +285,6 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
     },
     hooks: {
       before: createAuthMiddleware(async (hookCtx) => {
-        if (!signupsEnabled && hookCtx.path.startsWith('/sign-up')) {
-          throw new APIError('FORBIDDEN', {
-            message: 'Signups are currently disabled.',
-          });
-        }
-
         if (hookCtx.path.startsWith('/api-key')) {
           const activeSession = await getSessionFromCtx(hookCtx, { disableCookieCache: true });
 
@@ -320,11 +310,19 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
           before: async (incomingUser) => {
             if (!signupsEnabled) {
               throw new APIError('FORBIDDEN', {
+                code: 'signup_disabled',
                 message: 'Signups are currently disabled.',
               });
             }
 
-            const email = typeof incomingUser.email === 'string' ? incomingUser.email : '';
+            const email = typeof incomingUser.email === 'string' ? incomingUser.email.trim() : '';
+
+            if (email.length === 0 || incomingUser.emailVerified !== true) {
+              throw new APIError('FORBIDDEN', {
+                code: 'verified_email_required',
+                message: 'A verified email address from your identity provider is required.',
+              });
+            }
 
             const handle = await resolveUniqueHandle(db, incomingUser.handle, email);
 
@@ -349,6 +347,7 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
             return {
               data: {
                 ...incomingUser,
+                email: email.toLowerCase(),
                 handle,
                 role,
                 banned: false,
@@ -369,6 +368,7 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
 
             if (!accountUser || accountUser.banned) {
               throw new APIError('FORBIDDEN', {
+                code: 'account_suspended',
                 message: 'Account is banned.',
               });
             }
@@ -378,6 +378,24 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
     },
     plugins,
   });
+}
+
+export async function handleAuthApiRequest(
+  request: Request,
+  env: DocketEnv,
+  ctx?: ExecutionContext,
+) {
+  const { pathname } = new URL(request.url);
+
+  if (isRemovedPasswordAuthPath(pathname)) {
+    return Response.json({ code: 'NOT_FOUND', message: 'Not found.' }, { status: 404 });
+  }
+
+  const auth = createAuth(env, ctx, {
+    includeOidc: isOidcAuthPath(pathname),
+  });
+
+  return auth.handler(request);
 }
 
 export type DocketAuth = ReturnType<typeof createAuth>;
