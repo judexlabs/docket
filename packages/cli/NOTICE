@@ -1,0 +1,27 @@
+Docket
+Copyright 2026 Judex Labs
+
+This product includes software developed by Judex Labs
+(https://github.com/judexlabs/docket).
+
+## Trademarks & Brand Reservation
+
+"Judex", "Judex Labs", "Docket", and associated logos, wordmarks, icons, and
+brand assets are trademarks or reserved marks of Judex Labs. All rights in
+these marks are reserved.
+
+Neither the Apache License, Version 2.0 (governing code, schemas, web app, CLI,
+MCP server, plugins, and tooling) nor Creative Commons Attribution-ShareAlike
+4.0 International (governing community case archive data under `cases/`) grants
+any right or license to use Judex Labs trademarks, logos, or brand identity
+beyond reasonable and customary nominative attribution required to describe the
+origin of the work or to reproduce this NOTICE file.
+
+## Dual Licensing Summary
+
+- Code, schemas, web app, CLI, MCP servers, plugins, and tooling: Apache-2.0
+  (see `LICENSE`).
+- Community case archive exports under `cases/`: CC BY-SA 4.0
+  (see `cases/LICENSE`).
+- Third-party exhibit excerpts cited within case files remain the property of
+  their respective copyright holders and are excluded from CC BY-SA 4.0.

@@ -2,16 +2,44 @@
   "name": "@judexlabs/docket-protocol",
   "version": "0.1.0",
   "description": "Shared Zod schemas, lifecycle state machine, scoring, sanitization, SSRF URL guard, and MCP Spotlighting primitives for Docket.",
+  "keywords": [
+    "docket",
+    "mcp",
+    "protocol",
+    "schemas",
+    "spotlighting",
+    "ssrf",
+    "zod"
+  ],
+  "homepage": "https://docket.judexlabs.com",
+  "bugs": {
+    "url": "https://github.com/judexlabs/docket/issues"
+  },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/judexlabs/docket.git",
+    "directory": "packages/protocol"
+  },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
   ],
   "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "vp pack",

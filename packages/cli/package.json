@@ -2,20 +2,36 @@
   "name": "@judexlabs/docket",
   "version": "0.1.0",
   "description": "CLI client for filing, searching, and reviewing Docket cases and the Kill Log.",
+  "keywords": [
+    "cli",
+    "docket",
+    "ideas",
+    "kill-log",
+    "mcp"
+  ],
   "homepage": "https://docket.judexlabs.com",
+  "bugs": {
+    "url": "https://github.com/judexlabs/docket/issues"
+  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/judexlabs/docket.git",
+    "url": "git+https://github.com/judexlabs/docket.git",
     "directory": "packages/cli"
   },
   "bin": {
     "docket": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
   ],
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "vp pack && chmod 755 dist/cli.js",
     "typecheck": "tsc --noEmit"
