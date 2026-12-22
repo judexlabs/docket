@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { createAuth } from '../../lib/auth.ts';
 import type { DocketEnv } from '../env.ts';
+import { createTestUserSession } from '../test-auth-helpers.ts';
 import { createTestD1 } from '../test-sqlite-d1.ts';
 import { handleMcpRequest } from './handler.ts';
 
@@ -16,8 +17,6 @@ function createBaseEnv(d1: DocketEnv['DB'], overrides: Partial<DocketEnv> = {}) 
   } satisfies DocketEnv;
 }
 
-let nextTestIpOctet = 10;
-
 async function createTestUserWithKey(
   env: DocketEnv,
   sqlite: ReturnType<typeof createTestD1>['sqlite'],
@@ -25,44 +24,27 @@ async function createTestUserWithKey(
   scopes: string[],
   opts?: { banned?: boolean },
 ) {
-  const auth = createAuth(env);
-
-  nextTestIpOctet += 1;
-
-  const signUp = await auth.handler(
-    new Request(`${env.BETTER_AUTH_URL}/api/auth/sign-up/email`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'cf-connecting-ip': `198.51.100.${nextTestIpOctet}`,
-      },
-      body: JSON.stringify({
-        email,
-        password: 'strong-password-12345',
-        name: email.split('@')[0] ?? 'Tester',
-      }),
-    }),
+  const session = await createTestUserSession(
+    env,
+    {
+      email,
+      name: email.split('@')[0] ?? 'Tester',
+      ...(opts?.banned ? { banned: true } : {}),
+    },
+    sqlite,
   );
 
-  expect(signUp.status).toBe(200);
-
-  const cookie = (signUp.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-
-  const payload = (await signUp.json()) as { user: { id: string } };
+  const auth = createAuth(env);
 
   const key = await auth.api.createApiKey({
     body: {
       name: `${email}-key`,
-      userId: payload.user.id,
+      userId: session.userId,
       permissions: { docket: scopes },
     },
   });
 
-  if (opts?.banned) {
-    sqlite.prepare('UPDATE user SET banned = 1 WHERE id = ?').run(payload.user.id);
-  }
-
-  return { userId: payload.user.id, cookie, apiKey: key.key };
+  return { userId: session.userId, cookie: session.cookie, apiKey: key.key };
 }
 
 function mcpPost(env: DocketEnv, body: unknown, headers: Record<string, string> = {}) {

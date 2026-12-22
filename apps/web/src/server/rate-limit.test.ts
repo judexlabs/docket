@@ -5,6 +5,7 @@ import { createAuth } from '../lib/auth.ts';
 import { resolveAuthActor } from './auth-context.ts';
 import type { DocketEnv } from './env.ts';
 import { consumeRateLimit } from './rate-limit.ts';
+import { createTestUserSession } from './test-auth-helpers.ts';
 import { createTestD1 } from './test-sqlite-d1.ts';
 
 function seedUsers(sqlite: ReturnType<typeof createTestD1>['sqlite']) {
@@ -42,29 +43,16 @@ describe('unified root-account rate limiter', () => {
 
     const db = createDb(d1);
 
+    const session = await createTestUserSession(env, {
+      email: 'root@example.org',
+      name: 'Root Actor',
+    });
+
+    const cookieHeader = session.cookie;
+
+    const rootUserId = session.userId;
+
     const auth = createAuth(env);
-
-    const signUpResponse = await auth.handler(
-      new Request('http://localhost:3000/api/auth/sign-up/email', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          email: 'root@example.org',
-          password: 'strong-password-12345',
-          name: 'Root Actor',
-        }),
-      }),
-    );
-
-    expect(signUpResponse.status).toBe(200);
-
-    const setCookie = signUpResponse.headers.get('set-cookie') ?? '';
-
-    const cookieHeader = setCookie.split(';')[0] ?? '';
-
-    const signUpPayload = (await signUpResponse.json()) as { user: { id: string } };
-
-    const rootUserId = signUpPayload.user.id;
 
     const keyA = await auth.api.createApiKey({
       body: { name: 'agent-a', userId: rootUserId, permissions: { docket: ['cases:write'] } },

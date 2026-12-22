@@ -7,6 +7,7 @@ import { createDocketRpcClient } from '../lib/orpc-client.ts';
 import { handleAiEvaluateRequest } from './ai/http-handler.ts';
 import type { DocketEnv } from './env.ts';
 import { handleRpcRequest } from './orpc/handler.ts';
+import { createTestUserSession } from './test-auth-helpers.ts';
 import { createTestD1 } from './test-sqlite-d1.ts';
 
 function createBaseEnv(d1: DocketEnv['DB']) {
@@ -91,37 +92,29 @@ async function createActor(
   role: 'user' | 'mod' | 'admin',
   sqlite: ReturnType<typeof createTestD1>['sqlite'],
 ) {
-  const auth = createAuth({ ...env, BETTER_AUTH_URL: serverUrl });
+  const runtimeEnv = { ...env, BETTER_AUTH_URL: serverUrl };
 
-  const signUp = await auth.handler(
-    new Request(`${serverUrl}/api/auth/sign-up/email`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        email,
-        password: 'strong-password-12345',
-        name: email.split('@')[0] ?? 'Actor',
-      }),
-    }),
+  const session = await createTestUserSession(
+    runtimeEnv,
+    {
+      email,
+      name: email.split('@')[0] ?? 'Actor',
+      ...(role !== 'user' ? { role } : {}),
+    },
+    sqlite,
   );
 
-  const cookie = (signUp.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-
-  const payload = (await signUp.json()) as { user: { id: string } };
-
-  if (role !== 'user') {
-    sqlite.prepare('UPDATE user SET role = ? WHERE id = ?').run(role, payload.user.id);
-  }
+  const auth = createAuth(runtimeEnv);
 
   const key = await auth.api.createApiKey({
     body: {
       name: `${email.split('@')[0]}-key`,
-      userId: payload.user.id,
+      userId: session.userId,
       permissions: { docket: ['cases:read', 'cases:write', 'mcp:read', 'mcp:write'] },
     },
   });
 
-  return { userId: payload.user.id, cookie, apiKey: key.key };
+  return { userId: session.userId, cookie: session.cookie, apiKey: key.key };
 }
 
 describe('oRPC and AI security regressions', () => {
