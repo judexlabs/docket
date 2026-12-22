@@ -8,7 +8,7 @@ import { clearOidcDiscoveryCache, fetchOidcDiscovery } from '../lib/oidc-discove
 import { resolveAuthActor } from './auth-context.ts';
 import { type DocketEnv, getPublicAuthConfig, getSafeRedirectPath } from './env.ts';
 import { getExecutionContext, runWithExecutionContext } from './execution-context.ts';
-import { createTestUserSession } from './test-auth-helpers.ts';
+import { createTestUserSession, withFakeOAuthFetch } from './test-auth-helpers.ts';
 import { createTestD1 } from './test-sqlite-d1.ts';
 
 const TEST_SECRET = 'test-auth-secret-0123456789abcdef0123456789';
@@ -395,6 +395,9 @@ describe('createAuth configuration', () => {
       expect(keyActor?.via).toBe('api_key');
       expect(listRes.status).toBe(200);
       expect(unlinkRes.status).toBe(400);
+
+      expect(await unlinkRes.json()).toMatchObject({ code: 'FAILED_TO_UNLINK_LAST_ACCOUNT' });
+
       expect(discoveryHits).toBe(0);
 
       const oidcAuthFirst = createAuth(env, undefined, { includeOidc: true });
@@ -595,8 +598,155 @@ describe('createAuth configuration', () => {
       }),
     );
 
+    const bannedLinkSocial = await auth.handler(
+      new Request('http://localhost:3000/api/auth/link-social', {
+        method: 'POST',
+        headers: {
+          cookie: memberSession.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'github',
+          callbackURL: 'http://localhost:3000/settings/account',
+        }),
+      }),
+    );
+
+    const bannedUnlinkAccount = await auth.handler(
+      new Request('http://localhost:3000/api/auth/unlink-account', {
+        method: 'POST',
+        headers: {
+          cookie: memberSession.cookie,
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ accountId: memberSession.accountRowId }),
+      }),
+    );
+
     expect(bannedKeyCreate.status).toBe(403);
+
+    expect(await bannedKeyCreate.json()).toMatchObject({ code: 'account_suspended' });
+
     expect(bannedKeyList.status).toBe(403);
+
+    expect(await bannedKeyList.json()).toMatchObject({ code: 'account_suspended' });
+
+    expect(bannedLinkSocial.status).toBe(403);
+
+    expect(await bannedLinkSocial.json()).toMatchObject({ code: 'account_suspended' });
+
+    expect(bannedUnlinkAccount.status).toBe(403);
+
+    expect(await bannedUnlinkAccount.json()).toMatchObject({ code: 'account_suspended' });
+  });
+
+  it('redirects new-user OAuth callback with signup_disabled when ENABLE_SIGNUPS=false', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = createBaseEnv(d1, {
+      ENABLE_SIGNUPS: 'false',
+      GITHUB_CLIENT_ID: 'gh-client-id',
+      GITHUB_CLIENT_SECRET: 'gh-client-secret',
+    });
+
+    const startRes = await handleAuthApiRequest(
+      new Request('http://localhost:3000/api/auth/sign-in/social', {
+        method: 'POST',
+        headers: {
+          origin: 'http://localhost:3000',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'github',
+          callbackURL: 'http://localhost:3000/cases',
+          errorCallbackURL: 'http://localhost:3000/sign-in',
+          disableRedirect: true,
+        }),
+      }),
+      env,
+    );
+
+    expect(startRes.status).toBe(200);
+
+    const startBody = (await startRes.json()) as { url: string };
+
+    const state = new URL(startBody.url).searchParams.get('state');
+
+    expect(state).toBeTruthy();
+
+    const stateCookie = startRes.headers
+      .getSetCookie()
+      .map((header) => header.split(';')[0]?.trim())
+      .filter((pair): pair is string => Boolean(pair))
+      .join('; ');
+
+    const callbackRes = await withFakeOAuthFetch(
+      (url) => {
+        if (url === 'https://github.com/login/oauth/access_token') {
+          return Response.json({
+            access_token: 'fake-gh-access-token',
+            token_type: 'bearer',
+            scope: 'read:user,user:email',
+          });
+        }
+
+        if (url === 'https://api.github.com/user') {
+          return Response.json({
+            id: 9009,
+            login: 'newsignup',
+            name: 'New Signup',
+            email: 'paused@example.org',
+            avatar_url: 'https://avatars.example.org/u/9009',
+          });
+        }
+
+        if (url === 'https://api.github.com/user/emails') {
+          return Response.json([{ email: 'paused@example.org', primary: true, verified: true }]);
+        }
+
+        return null;
+      },
+      () =>
+        handleAuthApiRequest(
+          new Request(
+            `http://localhost:3000/api/auth/callback/github?code=fake-code&state=${encodeURIComponent(state ?? '')}`,
+            {
+              method: 'GET',
+              headers: stateCookie ? { cookie: stateCookie } : {},
+            },
+          ),
+          env,
+        ),
+    );
+
+    expect(callbackRes.status).toBe(302);
+
+    const location = new URL(callbackRes.headers.get('location') ?? '');
+
+    expect(location.pathname).toBe('/sign-in');
+    expect(location.searchParams.get('error')).toBe('signup_disabled');
+
+    const hasSessionCookie = callbackRes.headers.getSetCookie().some((header) => {
+      const [pair] = header.split(';');
+
+      return (
+        pair !== undefined && pair.includes('session_token=') && !pair.endsWith('session_token=')
+      );
+    });
+
+    expect(hasSessionCookie).toBe(false);
+
+    const createdCount = (
+      sqlite
+        .prepare('SELECT COUNT(*) AS count FROM user WHERE email = ?')
+        .get('paused@example.org') as {
+        count: number;
+      }
+    ).count;
+
+    expect(createdCount).toBe(0);
   });
 });
 

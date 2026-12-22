@@ -47,8 +47,8 @@ const SOCIAL_PROVIDER_SPECS: ReadonlyArray<SocialProviderSpec> = [
   },
 ];
 
-export const SOCIAL_PROVIDER_META: ReadonlyArray<PublicSocialProvider> = SOCIAL_PROVIDER_SPECS.map(
-  (spec) => spec.meta,
+export const SOCIAL_PROVIDER_META: ReadonlyArray<PublicSocialProvider> = Object.freeze(
+  SOCIAL_PROVIDER_SPECS.map((spec) => Object.freeze({ ...spec.meta })),
 );
 
 function nonEmpty(value: string | undefined) {
@@ -100,7 +100,7 @@ export function getPublicSocialProviders(env: DocketEnv) {
 
   for (const spec of SOCIAL_PROVIDER_SPECS) {
     if (resolvePair(env, spec) !== null) {
-      enabled.push(spec.meta);
+      enabled.push({ ...spec.meta });
     }
   }
 

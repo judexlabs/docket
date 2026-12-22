@@ -258,8 +258,6 @@ export function ConnectedAccountsCard({
     setNotice(null);
 
     try {
-      let unlinked = false;
-
       try {
         const result = await unlinkAccount(accountRow.id);
 
@@ -272,20 +270,18 @@ export function ConnectedAccountsCard({
 
           return;
         }
-
-        unlinked = true;
       } catch {
         setActionError('Could not unlink account. Please try again.');
 
         return;
       }
 
+      setAccounts((prev) => prev.filter((row) => row.id !== accountRow.id));
+
       try {
         await refreshAccounts();
       } catch {
-        if (unlinked) {
-          setNotice('Account was unlinked. Reload the page to refresh your connected accounts.');
-        }
+        setNotice('Account was unlinked. Reload the page to refresh your connected accounts.');
       }
     } finally {
       setBusyKey(null);

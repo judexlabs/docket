@@ -94,32 +94,33 @@ export function SocialSignInPanel({
             </div>
           ) : null}
 
+          {primaryProviders.length > 0 && secondaryProviders.length > 0 ? (
+            <div className="flex items-center gap-3 py-1">
+              <Separator className="flex-1" />
+              <span className="text-xs text-ink-muted">More providers</span>
+              <Separator className="flex-1" />
+            </div>
+          ) : null}
+
           {secondaryProviders.length > 0 ? (
-            <>
-              <div className="flex items-center gap-3 py-1">
-                <Separator className="flex-1" />
-                <span className="text-xs text-ink-muted">More providers</span>
-                <Separator className="flex-1" />
-              </div>
-              <div className="flex flex-col gap-2">
-                {secondaryProviders.map((provider) => (
-                  <Button
-                    key={provider.id}
-                    variant="outline"
-                    className="w-full bg-canvas hover:bg-surface-elevated"
-                    disabled={isBusy}
-                    onClick={() => onSignIn(provider.id)}
-                  >
-                    <SocialProviderIcon provider={provider.id} />
-                    <span>
-                      {busyProvider === provider.id
-                        ? 'Redirecting...'
-                        : `Continue with ${provider.label}`}
-                    </span>
-                  </Button>
-                ))}
-              </div>
-            </>
+            <div className="flex flex-col gap-2">
+              {secondaryProviders.map((provider) => (
+                <Button
+                  key={provider.id}
+                  variant="outline"
+                  className="w-full bg-canvas hover:bg-surface-elevated"
+                  disabled={isBusy}
+                  onClick={() => onSignIn(provider.id)}
+                >
+                  <SocialProviderIcon provider={provider.id} />
+                  <span>
+                    {busyProvider === provider.id
+                      ? 'Redirecting...'
+                      : `Continue with ${provider.label}`}
+                  </span>
+                </Button>
+              ))}
+            </div>
           ) : null}
 
           {oidc ? (

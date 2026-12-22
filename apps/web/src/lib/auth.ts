@@ -285,7 +285,12 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
     },
     hooks: {
       before: createAuthMiddleware(async (hookCtx) => {
-        if (hookCtx.path.startsWith('/api-key')) {
+        const requiresUnbannedSession =
+          hookCtx.path.startsWith('/api-key') ||
+          hookCtx.path.startsWith('/link-social') ||
+          hookCtx.path.startsWith('/unlink-account');
+
+        if (requiresUnbannedSession) {
           const activeSession = await getSessionFromCtx(hookCtx, { disableCookieCache: true });
 
           if (activeSession?.user?.id) {
@@ -297,6 +302,7 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
 
             if (!accountUser || accountUser.banned) {
               throw new APIError('FORBIDDEN', {
+                code: 'account_suspended',
                 message: 'Account is banned.',
               });
             }
@@ -328,11 +334,7 @@ export function createAuth(env: DocketEnv, ctx?: ExecutionContext, options?: Cre
 
             let role: 'user' | 'mod' | 'admin' = 'user';
 
-            if (
-              bootstrapAdminEmail &&
-              incomingUser.emailVerified === true &&
-              email.toLowerCase() === bootstrapAdminEmail
-            ) {
+            if (bootstrapAdminEmail && email.toLowerCase() === bootstrapAdminEmail) {
               const existingAdmin = await db
                 .select({ id: schema.user.id })
                 .from(schema.user)

@@ -151,6 +151,27 @@ describe('SocialSignInPanel', () => {
     expect(primaryOnlyView.container.textContent).not.toContain('More providers');
 
     await primaryOnlyView.unmount();
+
+    const secondaryOnlyView = await renderPanel({
+      authConfig: {
+        signupsEnabled: true,
+        socialProviders: [
+          { id: 'discord', label: 'Discord', tier: 'secondary' },
+          { id: 'huggingface', label: 'Hugging Face', tier: 'secondary' },
+        ],
+        oidc: null,
+      },
+    });
+
+    expect(getButtonLabels(secondaryOnlyView.container)).toEqual([
+      'Continue with Discord',
+      'Continue with Hugging Face',
+    ]);
+
+    expect(secondaryOnlyView.container.textContent).not.toContain('More providers');
+    expect(secondaryOnlyView.container.querySelector('[data-slot="separator"]')).toBeNull();
+
+    await secondaryOnlyView.unmount();
   });
 
   it('Form 3 (unconfigured): renders operator configuration notice with zero buttons', async () => {

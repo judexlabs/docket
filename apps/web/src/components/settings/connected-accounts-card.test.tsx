@@ -303,9 +303,12 @@ describe('ConnectedAccountsCard', () => {
       unlinkAccount: async () => ({}),
     });
 
-    const preservedAlert = preservedView.container.textContent ?? '';
+    const preservedAlerts = Array.from(preservedView.container.querySelectorAll('[role="alert"]'))
+      .map((node) => node.textContent ?? '')
+      .join('\n');
 
-    expect(preservedAlert).toMatch(/already linked/i);
+    expect(preservedAlerts).toMatch(/already linked/i);
+    expect(preservedAlerts).toMatch(/could not load connected accounts/i);
 
     await preservedView.unmount();
 
@@ -367,6 +370,20 @@ describe('ConnectedAccountsCard', () => {
 
     expect(sessionView.container.textContent ?? '').toMatch(/unlinked.*reload/i);
     expect(sessionView.container.textContent ?? '').not.toMatch(/could not update connected/i);
+
+    const remainingUnlinkButtons = Array.from(
+      sessionView.container.querySelectorAll('button'),
+    ).filter((button) => (button.textContent ?? '').trim() === 'Unlink');
+
+    expect(remainingUnlinkButtons).toHaveLength(1);
+    expect(remainingUnlinkButtons[0]?.disabled).toBe(true);
+    expect(remainingUnlinkButtons[0]?.closest('div')?.textContent).toContain('GitHub');
+
+    expect(
+      findButtonByText(sessionView.container, 'Connect')?.closest('div')?.textContent,
+    ).toContain('Google');
+
+    expect(sessionView.container.textContent ?? '').toContain('Not connected');
 
     await sessionView.unmount();
   });
