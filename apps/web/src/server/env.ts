@@ -1,4 +1,9 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
+import {
+  getPublicSocialProviders,
+  type PublicSocialProvider,
+  sanitizeOidcAccountUrl,
+} from '../lib/social-providers.ts';
 
 export interface DocketEnv {
   DB: D1Database;
@@ -17,12 +22,17 @@ export interface DocketEnv {
   MAX_DAILY_AI_COPILOT?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
-  TURNSTILE_SITE_KEY?: string;
-  TURNSTILE_SECRET_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  HUGGINGFACE_CLIENT_ID?: string;
+  HUGGINGFACE_CLIENT_SECRET?: string;
   OIDC_ISSUER_URL?: string;
   OIDC_CLIENT_ID?: string;
   OIDC_CLIENT_SECRET?: string;
   OIDC_PROVIDER_NAME?: string;
+  OIDC_ACCOUNT_URL?: string;
   DOCKET_BOOTSTRAP_ADMIN_EMAIL?: string;
   AI_PROVIDER?: string;
   AI_MODEL?: string;
@@ -32,16 +42,13 @@ export interface DocketEnv {
 
 export interface PublicAuthConfig {
   signupsEnabled: boolean;
-  turnstileSiteKey: string | null;
-  providers: {
-    email: true;
-    github: boolean;
-    oidc: {
-      enabled: true;
-      providerId: 'oidc';
-      name: string;
-    } | null;
-  };
+  socialProviders: PublicSocialProvider[];
+  oidc: {
+    enabled: true;
+    providerId: 'oidc';
+    name: string;
+    accountUrl: string | null;
+  } | null;
 }
 
 function nonEmpty(value: string | undefined) {
@@ -85,32 +92,22 @@ export function parsePositiveInt(value: string | undefined, fallback: number) {
 }
 
 export function getPublicAuthConfig(env: DocketEnv) {
-  const hasGithub =
-    nonEmpty(env.GITHUB_CLIENT_ID) !== null && nonEmpty(env.GITHUB_CLIENT_SECRET) !== null;
-
   const hasOidc =
     nonEmpty(env.OIDC_ISSUER_URL) !== null &&
     nonEmpty(env.OIDC_CLIENT_ID) !== null &&
     nonEmpty(env.OIDC_CLIENT_SECRET) !== null;
 
-  const hasTurnstileSecret = nonEmpty(env.TURNSTILE_SECRET_KEY) !== null;
-
-  const turnstileSiteKey = hasTurnstileSecret ? nonEmpty(env.TURNSTILE_SITE_KEY) : null;
-
   return {
     signupsEnabled: isFlagEnabled(env.ENABLE_SIGNUPS, true),
-    turnstileSiteKey,
-    providers: {
-      email: true,
-      github: hasGithub,
-      oidc: hasOidc
-        ? {
-            enabled: true,
-            providerId: 'oidc',
-            name: nonEmpty(env.OIDC_PROVIDER_NAME) ?? 'SSO',
-          }
-        : null,
-    },
+    socialProviders: getPublicSocialProviders(env),
+    oidc: hasOidc
+      ? {
+          enabled: true,
+          providerId: 'oidc',
+          name: nonEmpty(env.OIDC_PROVIDER_NAME) ?? 'SSO',
+          accountUrl: sanitizeOidcAccountUrl(env.OIDC_ACCOUNT_URL),
+        }
+      : null,
   } satisfies PublicAuthConfig;
 }
 
