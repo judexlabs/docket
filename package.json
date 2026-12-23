@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "build": "pnpm -r --if-present build",
+    "build": "pnpm --filter @judexlabs/docket-protocol build && pnpm --filter @judexlabs/docket build && pnpm --filter @judexlabs/docket-mcp build && pnpm --filter @judexlabs/docket-web build",
     "check": "vp check --deny-warnings && vp test",
     "dev": "pnpm --filter @judexlabs/docket-web dev",
     "format": "vp fmt",

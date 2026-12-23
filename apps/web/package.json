@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "pnpm --filter @judexlabs/docket-protocol build && vite build",
     "dev": "vite dev",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
