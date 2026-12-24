@@ -14,6 +14,10 @@ const BAG_WEIGHT = 0.4;
 
 const FULL_DP_WORK_BUDGET = 40_000;
 
+const TOTAL_DP_WORK_BUDGET = 200_000;
+
+const MAX_DP_EVALUATIONS = 32;
+
 const MAX_TOP_WINDOWS = 8;
 
 const CURLY_SINGLE_RE = /[\u2018\u2019\u201A\u201B\u2032]/g;
@@ -325,7 +329,10 @@ function findBestWindow(excerptValues: readonly string[], fetchedTokens: readonl
     bagMatched += adjustBagCount(excerptCounts, windowCounts, fetchedTokens[i]?.value ?? '', 1);
   }
 
-  const useTopWindowsOnly = m * windowWidth > FULL_DP_WORK_BUDGET;
+  const windowOps = m * windowWidth;
+  let useTopWindowsOnly = windowOps > FULL_DP_WORK_BUDGET;
+  let dpWorkUsed = 0;
+  let dpEvaluations = 0;
   const topCandidates: Array<{ start: number; end: number; bagMatched: number }> = [];
   let best: WindowScore | null = null;
   const lastStart = n - windowWidth;
@@ -334,14 +341,24 @@ function findBestWindow(excerptValues: readonly string[], fetchedTokens: readonl
     const end = start + windowWidth;
     const startToken = fetchedTokens[start]?.value ?? '';
 
-    if (bagMatched > 0 && (start === 0 || excerptCounts.has(startToken))) {
+    if (bagMatched > 0 && (start === 0 || start === lastStart || excerptCounts.has(startToken))) {
       if (useTopWindowsOnly) {
         insertTopCandidate(topCandidates, { start, end, bagMatched });
       } else if (best === null || bagMatched / m > best.score) {
-        const candidate = scoreWindow(excerptValues, fetchedTokens, start, end, bagMatched);
+        if (dpEvaluations >= MAX_DP_EVALUATIONS || dpWorkUsed + windowOps > TOTAL_DP_WORK_BUDGET) {
+          useTopWindowsOnly = true;
 
-        if (best === null || candidate.score > best.score) {
-          best = candidate;
+          insertTopCandidate(topCandidates, { start, end, bagMatched });
+        } else {
+          dpEvaluations += 1;
+
+          dpWorkUsed += windowOps;
+
+          const candidate = scoreWindow(excerptValues, fetchedTokens, start, end, bagMatched);
+
+          if (best === null || candidate.score > best.score) {
+            best = candidate;
+          }
         }
       }
     }
@@ -360,6 +377,10 @@ function findBestWindow(excerptValues: readonly string[], fetchedTokens: readonl
 
   if (useTopWindowsOnly) {
     for (const candidate of topCandidates) {
+      if (best !== null && candidate.bagMatched / m <= best.score) {
+        continue;
+      }
+
       const scored = scoreWindow(
         excerptValues,
         fetchedTokens,

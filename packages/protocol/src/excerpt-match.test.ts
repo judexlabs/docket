@@ -156,4 +156,29 @@ describe('matchExhibitExcerpt', () => {
     expect(result.score).toBeGreaterThanOrEqual(0.72);
     expect(result.matchedPreview.length).toBeLessThanOrEqual(600);
   });
+
+  it('matches PARTIAL when all excerpt tokens sit in the final sliding window (lastStart)', () => {
+    const submitted = 'alpha beta gamma delta';
+    const fetched = 'x1 x2 x3 x4 alpha beta mid gamma delta';
+
+    const result = matchExhibitExcerpt(submitted, fetched);
+
+    expect(result.status).toBe('PARTIAL');
+    expect(result.score).toBeGreaterThanOrEqual(0.72);
+    expect(result.score).toBeLessThan(1);
+    expect(result.matchedPreview).toContain('alpha beta mid gamma delta');
+  });
+
+  it('handles adversarial repeated scrambled vocabulary cleanly without matching', () => {
+    const vocab = Array.from({ length: 120 }, (_, idx) => `term${idx}`);
+    const submitted = vocab.join(' ');
+    const reversedBlock = [...vocab].reverse().join(' ');
+    const fetched = Array.from({ length: 40 }, () => reversedBlock).join(' ');
+
+    const result = matchExhibitExcerpt(submitted, fetched);
+
+    expect(result.status).toBe('MISMATCH');
+    expect(result.score).toBeLessThan(0.72);
+    expect(result.matchedPreview.length).toBeLessThanOrEqual(600);
+  });
 });
