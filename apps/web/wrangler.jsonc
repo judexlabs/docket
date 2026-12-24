@@ -45,6 +45,9 @@
       "class_name": "PanelReviewWorkflow",
     },
   ],
+  "triggers": {
+    "crons": ["17 3 * * *"],
+  },
   "vars": {
     "BETTER_AUTH_URL": "https://docket.judexlabs.com",
     "ENABLE_BROWSER_RUN": "true",
