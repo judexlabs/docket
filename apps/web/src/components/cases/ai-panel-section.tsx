@@ -26,6 +26,7 @@ import { Textarea } from '../ui/textarea.tsx';
 interface AiPanelSectionProps {
   caseId: string;
   evaluations: ReadonlyArray<EvaluationItem>;
+  caseEditedAt?: number | null;
   canRunAi: boolean;
   onTriggerEvaluation: (panelRole: PanelRole, byokKey: string) => Promise<void>;
 }
@@ -40,6 +41,7 @@ const PANEL_ROLES: readonly PanelRole[] = [
 export function AiPanelSection({
   caseId,
   evaluations,
+  caseEditedAt = null,
   canRunAi,
   onTriggerEvaluation,
 }: AiPanelSectionProps) {
@@ -248,7 +250,19 @@ export function AiPanelSection({
       ) : null}
 
       {activeEval ? (
-        <DocketOpenUIRenderer response={activeEval.openuiSpec} />
+        <div className="flex flex-col gap-2">
+          {caseEditedAt && activeEval.createdAt < caseEditedAt ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="warn">Outdated (edited)</Badge>
+              <span className="text-xs text-ink-muted">
+                This case was edited after this evaluation ran (
+                {formatUtcDate(activeEval.createdAt)}
+                ).
+              </span>
+            </div>
+          ) : null}
+          <DocketOpenUIRenderer response={activeEval.openuiSpec} />
+        </div>
       ) : (
         <div className="rounded-lg border border-dashed border-border bg-surface p-5 text-sm text-ink-muted">
           No persisted evaluations yet.

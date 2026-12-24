@@ -1,4 +1,5 @@
 import { type PrecedentOutcome, validateExhibitUrl } from '@judexlabs/docket-protocol';
+import { Link } from '@tanstack/react-router';
 import { ChevronDown, ExternalLink, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
@@ -204,6 +205,10 @@ export function PrecedentList({ precedents, onAddPrecedent }: PrecedentListProps
             placeholder="Summarize what happened when this idea shipped, pivoted, or shut down."
             aria-label="Precedent summary"
           />
+          <p className="text-xs text-ink-muted">
+            Moderator verification is required before non-moderator precedent submissions transition
+            a case to PRECEDENT.
+          </p>
           <div className="flex justify-end">
             <Button type="submit" size="sm" disabled={submitting}>
               {submitting ? 'Linking...' : 'Save Precedent'}
@@ -214,8 +219,8 @@ export function PrecedentList({ precedents, onAddPrecedent }: PrecedentListProps
 
       {precedents.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border bg-surface p-5 text-sm text-ink-muted">
-          No precedents recorded yet. Linking a shipped or shutdown outcome transitions the case to
-          PRECEDENT.
+          No precedents recorded yet. Moderator verification is required before non-moderator
+          precedent submissions transition a case to PRECEDENT.
         </div>
       ) : (
         <ul className="flex flex-col gap-3">
@@ -238,9 +243,26 @@ export function PrecedentList({ precedents, onAddPrecedent }: PrecedentListProps
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={outcomeVariant(precedent.outcome)}>{precedent.outcome}</Badge>
+                    {precedent.verificationStatus === 'PENDING' ? (
+                      <Badge variant="warn">PENDING VERIFICATION</Badge>
+                    ) : precedent.verificationStatus === 'REJECTED' ? (
+                      <Badge variant="accent">REJECTED</Badge>
+                    ) : null}
                     <h3 className="text-sm font-semibold text-ink">{precedent.name}</h3>
                   </div>
                   <span className="font-mono text-xs text-ink-muted tabular-nums">
+                    {precedent.authorHandle ? (
+                      <>
+                        <Link
+                          to="/u/$handle"
+                          params={{ handle: precedent.authorHandle }}
+                          className="underline-offset-4 hover:text-ink hover:underline"
+                        >
+                          @{precedent.authorHandle}
+                        </Link>
+                        {' · '}
+                      </>
+                    ) : null}
                     {formatUtcDate(precedent.createdAt)}
                   </span>
                 </div>

@@ -2,8 +2,10 @@ import type {
   ChallengeBasis,
   ChallengeSeverity,
   ChallengeStatus,
+  ExcerptMatchStatus,
   LifecycleState,
   PrecedentOutcome,
+  PrecedentVerificationStatus,
   QualityTier,
   SignalType,
   VerificationStatus,
@@ -30,6 +32,8 @@ export interface CaseSummaryItem {
   commentCount: number;
   precedentCount: number;
   voteScore: number;
+  dismissReason?: string | null;
+  editedAt?: number | null;
   createdAt: number;
   authorHandle: string;
 }
@@ -42,6 +46,12 @@ export interface ExhibitItem {
   snapshotSha256: string;
   httpStatus: number | null;
   verificationStatus: VerificationStatus;
+  excerptMatchStatus?: ExcerptMatchStatus;
+  excerptMatchScore?: number | null;
+  fetchedPreview?: string | null;
+  verificationNote?: string | null;
+  authorHandle?: string;
+  authorName?: string;
   capturedAt: number;
   verifiedAt: number | null;
 }
@@ -49,6 +59,8 @@ export interface ExhibitItem {
 export interface ChallengeItem {
   id: string;
   authorId: string;
+  authorHandle?: string;
+  authorName?: string;
   basis: ChallengeBasis;
   riskCode: string;
   severity: ChallengeSeverity;
@@ -72,6 +84,8 @@ export interface CommentItem {
   id: string;
   parentId: string | null;
   authorId: string;
+  authorHandle?: string;
+  authorName?: string;
   bodyJson: string;
   bodyText: string;
   createdAt: number;
@@ -79,10 +93,15 @@ export interface CommentItem {
 
 export interface PrecedentItem {
   id: string;
+  authorId?: string;
+  authorHandle?: string;
+  authorName?: string;
   name: string;
   repoUrl: string | null;
   liveUrl: string | null;
   outcome: PrecedentOutcome;
   summary: string;
+  verificationStatus?: PrecedentVerificationStatus;
+  verifiedAt?: number | null;
   createdAt: number;
 }

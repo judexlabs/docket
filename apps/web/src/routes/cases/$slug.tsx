@@ -8,25 +8,17 @@ import type {
   SignalType,
 } from '@judexlabs/docket-protocol';
 import { Link, createFileRoute } from '@tanstack/react-router';
-import { ArrowBigDown, ArrowBigUp, ArrowLeft, RotateCcw, XCircle } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AiPanelSection } from '@/components/cases/ai-panel-section.tsx';
+import { CaseDossierHeader } from '@/components/cases/case-dossier-header.tsx';
 import { ChallengeList } from '@/components/cases/challenge-list.tsx';
 import { CommentThread } from '@/components/cases/comment-thread.tsx';
 import { ExhibitList } from '@/components/cases/exhibit-list.tsx';
 import { PrecedentList } from '@/components/cases/precedent-list.tsx';
 import { ScoreBreakdown } from '@/components/cases/score-breakdown.tsx';
 import { TiptapJsonViewer } from '@/components/editor/tiptap-editor.tsx';
-import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog.tsx';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
 import type {
   ChallengeItem,
@@ -35,13 +27,12 @@ import type {
   ExhibitItem,
   PrecedentItem,
 } from '@/lib/case/types.ts';
-import { formatUtcDate, lifecycleBadgeVariant, qualityTierLabel } from '@/lib/case/ui.ts';
 import { createDocketRpcClient } from '@/lib/orpc-client.ts';
 import { loadCaseBySlug } from '@/server/web-loaders.ts';
 
 type DossierData = NonNullable<Awaited<ReturnType<typeof loadCaseBySlug>>['dossier']>;
 
-const DISMISSIBLE_STATES = new Set<string>(['FILED', 'EXAMINING', 'CHALLENGED', 'VIABLE']);
+const EDITABLE_STATES = new Set<string>(['FILED', 'EXAMINING', 'CHALLENGED', 'VIABLE']);
 
 function CaseDossierPage() {
   const loaderData = Route.useLoaderData();
@@ -49,6 +40,10 @@ function CaseDossierPage() {
   const [dossier, setDossier] = useState<DossierData | null>(loaderData.dossier);
 
   const [dismissOpen, setDismissOpen] = useState(false);
+
+  const [editOpen, setEditOpen] = useState(false);
+
+  const [hideOpen, setHideOpen] = useState(false);
 
   const [actionBusy, setActionBusy] = useState(false);
 
@@ -87,9 +82,16 @@ function CaseDossierPage() {
 
   const qualityTier = dossier.qualityTier as QualityTier;
 
-  const canDismiss = (isAuthor || isModOrAdmin) && DISMISSIBLE_STATES.has(lifecycleState);
+  const canEdit = (isAuthor || isModOrAdmin) && EDITABLE_STATES.has(lifecycleState);
+
+  const canDismiss = (isAuthor || isModOrAdmin) && EDITABLE_STATES.has(lifecycleState);
 
   const canReopen = isModOrAdmin && lifecycleState === 'DISMISSED';
+
+  const canHide = isModOrAdmin && dossier.hiddenAt === null;
+
+  const viewerVote: -1 | 0 | 1 =
+    dossier.viewerVote === 1 || dossier.viewerVote === -1 ? dossier.viewerVote : 0;
 
   async function refreshDossier(byokKey?: string) {
     const rpc = createDocketRpcClient({
@@ -101,7 +103,9 @@ function CaseDossierPage() {
     setDossier(latest);
   }
 
-  async function handleVote(value: -1 | 1) {
+  async function handleVote(clicked: -1 | 1) {
+    const nextValue: -1 | 0 | 1 = viewerVote === clicked ? 0 : clicked;
+
     setActionBusy(true);
 
     setError(null);
@@ -109,7 +113,7 @@ function CaseDossierPage() {
     try {
       const rpc = createDocketRpcClient();
 
-      await rpc.cases.vote({ caseId: dossier!.id, value });
+      await rpc.cases.vote({ caseId: dossier!.id, value: nextValue });
 
       await refreshDossier();
     } catch (err) {
@@ -119,7 +123,21 @@ function CaseDossierPage() {
     }
   }
 
-  async function handleDismiss() {
+  async function handleUpdateCase(input: {
+    title?: string;
+    oneLiner?: string;
+    targetPersona?: string;
+    category?: string;
+    bodyJson?: Record<string, unknown>;
+  }) {
+    const rpc = createDocketRpcClient();
+
+    await rpc.cases.update({ caseId: dossier!.id, ...input });
+
+    await refreshDossier();
+  }
+
+  async function handleDismiss(reason?: string) {
     setActionBusy(true);
 
     setError(null);
@@ -127,13 +145,33 @@ function CaseDossierPage() {
     try {
       const rpc = createDocketRpcClient();
 
-      await rpc.cases.dismiss({ caseId: dossier!.id });
+      await rpc.cases.dismiss({ caseId: dossier!.id, ...(reason ? { reason } : {}) });
 
       setDismissOpen(false);
 
       await refreshDossier();
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to dismiss case.'));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleHideCase(reason: string) {
+    setActionBusy(true);
+
+    setError(null);
+
+    try {
+      const rpc = createDocketRpcClient();
+
+      await rpc.cases.hide({ caseId: dossier!.id, reason });
+
+      setHideOpen(false);
+
+      await refreshDossier();
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to hide case.'));
     } finally {
       setActionBusy(false);
     }
@@ -229,6 +267,14 @@ function CaseDossierPage() {
     await refreshDossier();
   }
 
+  async function handleHideComment(commentId: string) {
+    const rpc = createDocketRpcClient();
+
+    await rpc.comments.hide({ commentId });
+
+    await refreshDossier();
+  }
+
   async function handleTriggerEvaluation(panelRole: PanelRole, byokKey: string) {
     const rpc = createDocketRpcClient({
       headers: byokKey ? { 'x-ai-api-key': byokKey } : undefined,
@@ -241,110 +287,42 @@ function CaseDossierPage() {
 
   return (
     <article className="flex flex-col gap-8">
-      <div className="flex flex-col gap-4 border-b border-border pb-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden="true" />
-            <span>All Cases</span>
-          </Link>
-          <span className="font-mono text-xs text-ink-muted tabular-nums">
-            @{dossier.authorHandle} · filed {formatUtcDate(dossier.createdAt)}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={lifecycleBadgeVariant(lifecycleState)}>{lifecycleState}</Badge>
-          <Badge variant={dossier.verifiedExhibitCount === 0 ? 'outline' : 'secondary'}>
-            {qualityTierLabel(qualityTier)}
-          </Badge>
-          <Badge variant="outline">{dossier.category}</Badge>
-        </div>
-
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight text-ink">{dossier.title}</h1>
-            <p className="max-w-3xl text-base leading-relaxed text-ink-muted">{dossier.oneLiner}</p>
-            <p className="text-xs text-ink-muted">Target persona: {dossier.targetPersona}</p>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Upvote case"
-                disabled={!viewer || actionBusy}
-                onClick={() => handleVote(1)}
-              >
-                <ArrowBigUp className="size-4" aria-hidden="true" />
-              </Button>
-              <span className="min-w-8 px-1 text-center font-mono text-sm font-semibold text-ink tabular-nums">
-                {dossier.voteScore}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Downvote case"
-                disabled={!viewer || actionBusy}
-                onClick={() => handleVote(-1)}
-              >
-                <ArrowBigDown className="size-4" aria-hidden="true" />
-              </Button>
-            </div>
-
-            {canDismiss ? (
-              <Dialog open={dismissOpen} onOpenChange={setDismissOpen}>
-                <DialogTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <XCircle className="size-3.5" aria-hidden="true" />
-                    <span>Dismiss</span>
-                  </Button>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Dismiss case to the Kill Log?</DialogTitle>
-                    <DialogDescription>
-                      Dismissed cases stay publicly indexed in the Kill Log so future builders and
-                      agents can learn from the falsification result.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="flex justify-end gap-2">
-                    <Button variant="ghost" onClick={() => setDismissOpen(false)}>
-                      Cancel
-                    </Button>
-                    <Button variant="destructive" disabled={actionBusy} onClick={handleDismiss}>
-                      {actionBusy ? 'Dismissing...' : 'Confirm Dismiss'}
-                    </Button>
-                  </div>
-                </DialogContent>
-              </Dialog>
-            ) : null}
-
-            {canReopen ? (
-              <Button variant="secondary" size="sm" disabled={actionBusy} onClick={handleReopen}>
-                <RotateCcw className="size-3.5" aria-hidden="true" />
-                <span>Reopen</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        {!viewer ? (
-          <p className="text-xs text-ink-muted">
-            <Link
-              to="/sign-in"
-              search={{ redirect: `/cases/${dossier.slug}` }}
-              className="text-accent-ink underline underline-offset-4"
-            >
-              Sign in
-            </Link>{' '}
-            to vote, attach exhibits, run AI evaluations, raise challenges, or comment.
-          </p>
-        ) : null}
-      </div>
+      <CaseDossierHeader
+        slug={dossier.slug}
+        title={dossier.title}
+        oneLiner={dossier.oneLiner}
+        targetPersona={dossier.targetPersona}
+        category={dossier.category}
+        bodyJson={dossier.bodyJson}
+        bodyText={dossier.bodyText}
+        authorHandle={dossier.authorHandle}
+        createdAt={dossier.createdAt}
+        editedAt={dossier.editedAt}
+        hiddenAt={dossier.hiddenAt}
+        dismissReason={dossier.dismissReason}
+        lifecycleState={lifecycleState}
+        qualityTier={qualityTier}
+        verifiedExhibitCount={dossier.verifiedExhibitCount}
+        voteScore={dossier.voteScore}
+        viewerVote={viewerVote}
+        signedIn={Boolean(viewer)}
+        canEdit={canEdit}
+        canDismiss={canDismiss}
+        canHide={canHide}
+        canReopen={canReopen}
+        actionBusy={actionBusy}
+        editOpen={editOpen}
+        onEditOpenChange={setEditOpen}
+        dismissOpen={dismissOpen}
+        onDismissOpenChange={setDismissOpen}
+        hideOpen={hideOpen}
+        onHideOpenChange={setHideOpen}
+        onVote={handleVote}
+        onUpdateCase={handleUpdateCase}
+        onDismiss={handleDismiss}
+        onHideCase={handleHideCase}
+        onReopen={handleReopen}
+      />
 
       {error ? (
         <p
@@ -383,6 +361,7 @@ function CaseDossierPage() {
       <AiPanelSection
         caseId={dossier.id}
         evaluations={dossier.evaluations as EvaluationItem[]}
+        caseEditedAt={dossier.editedAt}
         canRunAi={Boolean(viewer)}
         onTriggerEvaluation={handleTriggerEvaluation}
       />
@@ -405,7 +384,9 @@ function CaseDossierPage() {
       <CommentThread
         comments={dossier.comments as CommentItem[]}
         canComment={Boolean(viewer)}
+        canModerate={Boolean(isModOrAdmin)}
         onAddComment={handleAddComment}
+        onHideComment={isModOrAdmin ? handleHideComment : undefined}
       />
     </article>
   );

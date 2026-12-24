@@ -1,4 +1,5 @@
 import type { ChallengeBasis, ChallengeSeverity } from '@judexlabs/docket-protocol';
+import { Link } from '@tanstack/react-router';
 import { ChevronDown, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
@@ -304,6 +305,18 @@ export function ChallengeList({
                     </code>
                   </div>
                   <span className="font-mono text-xs text-ink-muted tabular-nums">
+                    {challenge.authorHandle ? (
+                      <>
+                        <Link
+                          to="/u/$handle"
+                          params={{ handle: challenge.authorHandle }}
+                          className="underline-offset-4 hover:text-ink hover:underline"
+                        >
+                          @{challenge.authorHandle}
+                        </Link>
+                        {' · '}
+                      </>
+                    ) : null}
                     {formatUtcDate(challenge.createdAt)}
                   </span>
                 </div>

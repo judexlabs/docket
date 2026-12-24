@@ -23,7 +23,14 @@ export function CaseCard({ item }: CaseCardProps) {
           <span className="font-mono text-xs text-ink-muted">{item.category}</span>
         </div>
         <span className="font-mono text-xs text-ink-muted tabular-nums">
-          @{item.authorHandle} · {formatUtcDate(item.createdAt)}
+          <Link
+            to="/u/$handle"
+            params={{ handle: item.authorHandle }}
+            className="underline-offset-4 hover:text-ink hover:underline"
+          >
+            @{item.authorHandle}
+          </Link>{' '}
+          · {formatUtcDate(item.createdAt)}
         </span>
       </div>
 
@@ -40,6 +47,13 @@ export function CaseCard({ item }: CaseCardProps) {
         <p className="text-sm leading-relaxed text-ink-muted">{item.oneLiner}</p>
         <p className="text-xs text-ink-muted">Persona: {item.targetPersona}</p>
       </div>
+
+      {item.lifecycleState === 'DISMISSED' && item.dismissReason?.trim() ? (
+        <p className="line-clamp-2 rounded-sm border border-accent/25 bg-accent/5 px-2.5 py-1.5 text-xs leading-relaxed text-ink">
+          <span className="font-medium text-accent-ink">Dismissed reason: </span>
+          {item.dismissReason}
+        </p>
+      ) : null}
 
       {isUnverified ? (
         <p className="inline-flex w-fit items-center gap-1.5 rounded-sm border border-warn/30 bg-warn/10 px-2 py-1 text-xs font-medium text-warn">

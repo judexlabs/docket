@@ -33,8 +33,14 @@ async function renderWithRouter(node: React.ReactNode) {
     component: () => <div>Case detail</div>,
   });
 
+  const userRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/u/$handle',
+    component: () => <div>User profile</div>,
+  });
+
   const router = createRouter({
-    routeTree: rootRoute.addChildren([caseRoute]),
+    routeTree: rootRoute.addChildren([caseRoute, userRoute]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
 
@@ -122,9 +128,10 @@ describe('CaseCard', () => {
     expect(text).not.toContain('Unverified — no verified exhibits yet');
     expect(view.container.querySelectorAll('.tabular-nums').length).toBeGreaterThanOrEqual(2);
 
-    const link = view.container.querySelector('a');
+    const caseLink = view.container.querySelector('h2 a');
 
-    expect(link?.getAttribute('href')).toBe('/cases/freight-detention-ledger');
+    expect(caseLink?.getAttribute('href')).toBe('/cases/freight-detention-ledger');
+    expect(view.container.querySelector('a[href="/u/maya"]')?.textContent).toBe('@maya');
 
     await view.unmount();
   });

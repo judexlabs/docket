@@ -1,4 +1,5 @@
-import { MessageSquareReply } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { EyeOff, MessageSquareReply } from 'lucide-react';
 import { useState } from 'react';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
 import type { CommentItem } from '@/lib/case/types.ts';
@@ -9,11 +10,21 @@ import { Button } from '../ui/button.tsx';
 interface CommentThreadProps {
   comments: ReadonlyArray<CommentItem>;
   canComment: boolean;
+  canModerate?: boolean;
   onAddComment: (input: { bodyJson: Record<string, unknown>; parentId?: string }) => Promise<void>;
+  onHideComment?: (commentId: string) => Promise<void>;
 }
 
-export function CommentThread({ comments, canComment, onAddComment }: CommentThreadProps) {
+export function CommentThread({
+  comments,
+  canComment,
+  canModerate = false,
+  onAddComment,
+  onHideComment,
+}: CommentThreadProps) {
   const [replyToId, setReplyToId] = useState<string | null>(null);
+
+  const [busyHideId, setBusyHideId] = useState<string | null>(null);
 
   const [newCommentDoc, setNewCommentDoc] = useState<Record<string, unknown>>(emptyTiptapDoc());
 
@@ -101,6 +112,24 @@ export function CommentThread({ comments, canComment, onAddComment }: CommentThr
     }
   }
 
+  async function handleHide(commentId: string) {
+    if (!onHideComment) {
+      return;
+    }
+
+    setBusyHideId(commentId);
+
+    setError(null);
+
+    try {
+      await onHideComment(commentId);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to hide comment.'));
+    } finally {
+      setBusyHideId(null);
+    }
+  }
+
   return (
     <section aria-labelledby="comments-heading" className="flex flex-col gap-4">
       <h2 id="comments-heading" className="text-xl font-semibold tracking-tight text-ink">
@@ -134,26 +163,49 @@ export function CommentThread({ comments, canComment, onAddComment }: CommentThr
                 className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
               >
                 <div className="flex items-center justify-between gap-2 font-mono text-xs text-ink-muted tabular-nums">
-                  <span>Note {comment.id.slice(0, 10)}</span>
+                  {comment.authorHandle ? (
+                    <Link
+                      to="/u/$handle"
+                      params={{ handle: comment.authorHandle }}
+                      className="underline-offset-4 hover:text-ink hover:underline"
+                    >
+                      @{comment.authorHandle}
+                    </Link>
+                  ) : (
+                    <span>Note {comment.id.slice(0, 10)}</span>
+                  )}
                   <span>{formatUtcDate(comment.createdAt)}</span>
                 </div>
                 <TiptapJsonViewer bodyJson={comment.bodyJson} fallbackText={comment.bodyText} />
-                {canComment ? (
-                  <div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setReplyToId((prev) => (prev === comment.id ? null : comment.id));
+                {canComment || (canModerate && onHideComment) ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canComment ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setReplyToId((prev) => (prev === comment.id ? null : comment.id));
 
-                        setReplyDoc(emptyTiptapDoc());
+                          setReplyDoc(emptyTiptapDoc());
 
-                        setReplyText('');
-                      }}
-                    >
-                      <MessageSquareReply className="size-3.5" aria-hidden="true" />
-                      <span>{replyToId === comment.id ? 'Cancel Reply' : 'Reply'}</span>
-                    </Button>
+                          setReplyText('');
+                        }}
+                      >
+                        <MessageSquareReply className="size-3.5" aria-hidden="true" />
+                        <span>{replyToId === comment.id ? 'Cancel Reply' : 'Reply'}</span>
+                      </Button>
+                    ) : null}
+                    {canModerate && onHideComment ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busyHideId === comment.id}
+                        onClick={() => handleHide(comment.id)}
+                      >
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                        <span>Hide</span>
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -165,10 +217,33 @@ export function CommentThread({ comments, canComment, onAddComment }: CommentThr
                         className="flex flex-col gap-2 rounded-md border border-border bg-canvas p-3"
                       >
                         <div className="flex items-center justify-between gap-2 font-mono text-xs text-ink-muted tabular-nums">
-                          <span>Reply {reply.id.slice(0, 10)}</span>
+                          {reply.authorHandle ? (
+                            <Link
+                              to="/u/$handle"
+                              params={{ handle: reply.authorHandle }}
+                              className="underline-offset-4 hover:text-ink hover:underline"
+                            >
+                              @{reply.authorHandle}
+                            </Link>
+                          ) : (
+                            <span>Reply {reply.id.slice(0, 10)}</span>
+                          )}
                           <span>{formatUtcDate(reply.createdAt)}</span>
                         </div>
                         <TiptapJsonViewer bodyJson={reply.bodyJson} fallbackText={reply.bodyText} />
+                        {canModerate && onHideComment ? (
+                          <div>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyHideId === reply.id}
+                              onClick={() => handleHide(reply.id)}
+                            >
+                              <EyeOff className="size-3.5" aria-hidden="true" />
+                              <span>Hide</span>
+                            </Button>
+                          </div>
+                        ) : null}
                       </li>
                     ))}
                   </ul>

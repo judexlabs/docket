@@ -118,6 +118,8 @@ export const usersRouter = {
             commentCount: cases.commentCount,
             precedentCount: cases.precedentCount,
             voteScore: cases.voteScore,
+            dismissReason: cases.dismissReason,
+            editedAt: cases.editedAt,
             createdAt: cases.createdAt,
             updatedAt: cases.updatedAt,
             authorHandle: user.handle,

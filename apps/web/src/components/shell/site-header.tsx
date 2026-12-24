@@ -1,5 +1,16 @@
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
-import { KeyRound, LogOut, Menu, Monitor, Moon, Plus, Scale, Sun, User } from 'lucide-react';
+import {
+  KeyRound,
+  LogOut,
+  Menu,
+  Monitor,
+  Moon,
+  Plus,
+  Scale,
+  ShieldCheck,
+  Sun,
+  User,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -54,6 +65,23 @@ function writeStoredTheme(mode: ThemeMode) {
   }
 }
 
+function readSessionUserMeta(user: unknown) {
+  if (!user || typeof user !== 'object') {
+    return { handle: null as string | null, isModOrAdmin: false };
+  }
+
+  const record = user as Record<string, unknown>;
+
+  const handle =
+    typeof record.handle === 'string' && record.handle.trim().length > 0
+      ? record.handle.trim()
+      : null;
+
+  const isModOrAdmin = record.role === 'mod' || record.role === 'admin';
+
+  return { handle, isModOrAdmin };
+}
+
 export function SiteHeader() {
   const [theme, setTheme] = useState<ThemeMode>('system');
 
@@ -105,6 +133,8 @@ export function SiteHeader() {
 
   const user = session?.user;
 
+  const { handle, isModOrAdmin } = readSessionUserMeta(user);
+
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-canvas/95 backdrop-blur-sm">
       <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
@@ -139,6 +169,15 @@ export function SiteHeader() {
             >
               API Keys
             </Link>
+            {isModOrAdmin ? (
+              <Link
+                to="/mod"
+                className="text-ink-muted transition-[color] hover:text-ink"
+                activeProps={{ className: 'font-medium text-ink' }}
+              >
+                Moderation
+              </Link>
+            ) : null}
           </nav>
         </div>
 
@@ -163,6 +202,20 @@ export function SiteHeader() {
                   {user.email}
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
+                {handle ? (
+                  <DropdownMenuItem
+                    onSelect={() => navigate({ to: '/u/$handle', params: { handle } })}
+                  >
+                    <User className="size-4" aria-hidden="true" />
+                    <span>Profile (@{handle})</span>
+                  </DropdownMenuItem>
+                ) : null}
+                {isModOrAdmin ? (
+                  <DropdownMenuItem onSelect={() => navigate({ to: '/mod' })}>
+                    <ShieldCheck className="size-4" aria-hidden="true" />
+                    <span>Moderation</span>
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
                   <KeyRound className="size-4" aria-hidden="true" />
                   <span>API Keys</span>
@@ -227,6 +280,18 @@ export function SiteHeader() {
               <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
                 API Keys
               </DropdownMenuItem>
+              {user && handle ? (
+                <DropdownMenuItem
+                  onSelect={() => navigate({ to: '/u/$handle', params: { handle } })}
+                >
+                  Profile (@{handle})
+                </DropdownMenuItem>
+              ) : null}
+              {isModOrAdmin ? (
+                <DropdownMenuItem onSelect={() => navigate({ to: '/mod' })}>
+                  Moderation
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuSeparator />
               {user ? (
                 <DropdownMenuItem onSelect={handleSignOut}>Sign out</DropdownMenuItem>
