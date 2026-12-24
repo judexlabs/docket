@@ -1,0 +1,58 @@
+name: Weekly Community Case Archive Sync
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-archive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: release
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build protocol and sync archive
+        run: pnpm --filter @judexlabs/docket-protocol build && node tools/sync-archive.mjs
+
+      - name: Open pull request if archive changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain cases/)" ]; then
+            echo "No changes under cases/."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          BRANCH="chore/archive-sync-${GITHUB_RUN_ID}"
+          git checkout -b "$BRANCH"
+          git add cases/
+          git commit -m "chore(archive): sync CC BY-SA 4.0 community case archive"
+          git push -u origin "$BRANCH"
+
+          gh pr create \
+            --base release \
+            --head "$BRANCH" \
+            --title "chore(archive): weekly community case archive sync" \
+            --body "Automated weekly sync of eligible CC BY-SA 4.0 community cases into \`cases/\` via \`tools/sync-archive.mjs\`."

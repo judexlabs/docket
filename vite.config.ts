@@ -73,6 +73,13 @@ export default defineConfig({
           include: ['packages/mcp/**/*.test.ts'],
         },
       },
+      {
+        test: {
+          name: 'tools',
+          environment: 'node',
+          include: ['tools/**/*.test.ts'],
+        },
+      },
     ],
     coverage: {
       reporter: ['text', 'html'],
