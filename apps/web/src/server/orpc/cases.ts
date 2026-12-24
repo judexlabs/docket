@@ -360,26 +360,9 @@ export const casesRouter = {
 
       await assertCaseReadable(context.db, input.caseId, context.actor);
 
-      const [caseRows, prevVoteRows] = await Promise.all([
-        context.db
-          .select({ authorId: cases.authorId })
-          .from(cases)
-          .where(eq(cases.id, input.caseId))
-          .limit(1),
-        context.db
-          .select({ value: caseVotes.value })
-          .from(caseVotes)
-          .where(
-            and(eq(caseVotes.caseId, input.caseId), eq(caseVotes.userId, context.actor.user.id)),
-          )
-          .limit(1),
-      ]);
-
-      const prevVote = (prevVoteRows[0]?.value ?? 0) as -1 | 0 | 1;
-
       const nowMs = Date.now();
 
-      await context.db
+      const [insertedVote] = await context.db
         .insert(caseVotes)
         .values({
           caseId: input.caseId,
@@ -387,12 +370,54 @@ export const casesRouter = {
           value: input.value,
           createdAt: nowMs,
         })
-        .onConflictDoUpdate({
-          target: [caseVotes.caseId, caseVotes.userId],
-          set: { value: input.value, createdAt: nowMs },
-        });
+        .onConflictDoNothing({ target: [caseVotes.caseId, caseVotes.userId] })
+        .returning({ value: caseVotes.value });
 
-      const aggregates = await recomputeCaseAggregates(context.db, input.caseId, nowMs);
+      let prevVote: -1 | 0 | 1 | null = insertedVote ? 0 : null;
+
+      if (prevVote === null) {
+        const oppositeVote = input.value === 1 ? -1 : 1;
+
+        const [flippedVote] = await context.db
+          .update(caseVotes)
+          .set({ value: input.value, createdAt: nowMs })
+          .where(
+            and(
+              eq(caseVotes.caseId, input.caseId),
+              eq(caseVotes.userId, context.actor.user.id),
+              eq(caseVotes.value, oppositeVote),
+            ),
+          )
+          .returning({ value: caseVotes.value });
+
+        if (flippedVote) {
+          prevVote = oppositeVote;
+        }
+      }
+
+      if (prevVote === null) {
+        const [existingCase] = await context.db
+          .select({ voteScore: cases.voteScore, heatScore: cases.heatScore })
+          .from(cases)
+          .where(eq(cases.id, input.caseId))
+          .limit(1);
+
+        return {
+          caseId: input.caseId,
+          value: input.value,
+          voteScore: existingCase?.voteScore ?? 0,
+          heatScore: existingCase?.heatScore ?? 0,
+        };
+      }
+
+      const [aggregates, caseRows] = await Promise.all([
+        recomputeCaseAggregates(context.db, input.caseId, nowMs),
+        context.db
+          .select({ authorId: cases.authorId })
+          .from(cases)
+          .where(eq(cases.id, input.caseId))
+          .limit(1),
+      ]);
 
       if (caseRows[0]) {
         await syncCaseVoteReputation(context.db, {

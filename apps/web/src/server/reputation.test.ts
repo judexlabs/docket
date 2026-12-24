@@ -1,16 +1,12 @@
 // @vitest-environment node
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { createServer } from 'node:http';
 import type { ChallengeBasis, PrecedentOutcome } from '@judexlabs/docket-protocol';
 import { asc, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { createDb } from '../db/index.ts';
-import { reputationEvents, user as userTable } from '../db/schema.ts';
-import { createAuth } from '../lib/auth.ts';
+import { reputationEvents } from '../db/schema.ts';
 import { createDocketRpcClient } from '../lib/orpc-client.ts';
-import type { DocketEnv } from './env.ts';
 import type { ExhibitVerificationResult } from './exhibit-fetcher.ts';
-import { handleRpcRequest } from './orpc/handler.ts';
 import { persistExhibitVerificationResult } from './persist-exhibit.ts';
 import {
   awardChallengeReputation,
@@ -19,7 +15,13 @@ import {
   syncCaseVoteReputation,
   syncExhibitVerificationReputation,
 } from './reputation.ts';
-import { createTestUserSession } from './test-auth-helpers.ts';
+import {
+  createBaseTestEnv,
+  createTestRpcActor,
+  readTestUserScore,
+  seedPlainTestUser,
+  startTestRpcServer,
+} from './reputation-test-helpers.ts';
 import { createTestD1 } from './test-sqlite-d1.ts';
 
 const NOW = 1_735_000_000_000;
@@ -35,130 +37,35 @@ afterEach(async () => {
   }
 });
 
-function createBaseEnv(d1: DocketEnv['DB']) {
-  return {
-    DB: d1,
-    BETTER_AUTH_SECRET: 'test-reputation-secret-0123456789abcdef012345',
-    BETTER_AUTH_URL: 'http://127.0.0.1:0',
-    ENABLE_SIGNUPS: 'true',
-    MAINTENANCE_READ_ONLY: 'false',
-  } satisfies DocketEnv;
-}
-
-async function startRpcServer(env: DocketEnv) {
-  let serverUrl = '';
-
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-
-    const headers = new Headers();
-
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
-    }
-
-    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks);
-
-    const response = await handleRpcRequest(
-      new Request(`${serverUrl}${req.url ?? '/'}`, { method: req.method, headers, body }),
-      { ...env, BETTER_AUTH_URL: serverUrl },
-    );
-
-    res.statusCode = response.status;
-
-    response.headers.forEach((v, k) => res.setHeader(k, v));
-
-    res.end(Buffer.from(await response.arrayBuffer()));
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-
-  serverUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-
-  activeServers.push(server);
-
-  return serverUrl;
-}
-
-function seedUser(sqlite: ReturnType<typeof createTestD1>['sqlite'], id: string, handle: string) {
-  sqlite
-    .prepare(
-      `INSERT INTO user (id, name, email, email_verified, handle, reputation_score, role, banned, created_at, updated_at)
-       VALUES (?, ?, ?, 1, ?, 0, 'user', 0, ?, ?)`,
-    )
-    .run(id, handle, `${handle}@example.org`, handle, NOW, NOW);
-}
-
-async function readScore(db: ReturnType<typeof createDb>, userId: string) {
-  const [row] = await db
-    .select({ reputationScore: userTable.reputationScore })
-    .from(userTable)
-    .where(eq(userTable.id, userId))
-    .limit(1);
-
-  return row?.reputationScore ?? null;
-}
-
-async function createActor(
-  env: DocketEnv,
-  serverUrl: string,
-  email: string,
-  handle: string,
-  role: 'user' | 'mod',
-  sqlite: ReturnType<typeof createTestD1>['sqlite'],
-) {
-  const runtimeEnv = { ...env, BETTER_AUTH_URL: serverUrl };
-
-  const session = await createTestUserSession(
-    runtimeEnv,
-    { email, name: handle.toUpperCase(), handle, ...(role === 'mod' ? { role: 'mod' } : {}) },
-    sqlite,
-  );
-
-  const auth = createAuth(runtimeEnv);
-
-  const key = await auth.api.createApiKey({
-    body: {
-      name: `${handle}-agent`,
-      userId: session.userId,
-      permissions: { docket: ['cases:read', 'cases:write', 'mcp:read', 'mcp:write'] },
-    },
-  });
-
-  return { userId: session.userId, handle, apiKey: key.key };
-}
-
 describe('reputation engine unit rules and anti-farming guards', () => {
   it('applies idempotent exhibit verification deltas across VERIFIED and UNVERIFIED flips', async () => {
     const { sqlite, d1 } = createTestD1();
 
     const db = createDb(d1);
 
-    seedUser(sqlite, 'usr_exh', 'exh-author');
+    seedPlainTestUser(sqlite, 'usr_exh', 'exh-author', NOW);
 
-    const steps: Array<[boolean, number]> = [
-      [false, 0],
-      [true, 5],
-      [true, 0],
-      [false, -5],
-      [false, 0],
-      [true, 5],
-    ];
-
-    for (const [index, [verified, expected]] of steps.entries()) {
-      const delta = await syncExhibitVerificationReputation(db, {
-        exhibitId: 'exh_1',
-        authorId: 'usr_exh',
-        verified,
-        nowMs: NOW + index,
-      });
-
-      expect(delta).toBe(expected);
+    for (const [index, [verified, expected]] of (
+      [
+        [false, 0],
+        [true, 5],
+        [true, 0],
+        [false, -5],
+        [false, 0],
+        [true, 5],
+      ] as const
+    ).entries()) {
+      expect(
+        await syncExhibitVerificationReputation(db, {
+          exhibitId: 'exh_1',
+          authorId: 'usr_exh',
+          verified,
+          nowMs: NOW + index,
+        }),
+      ).toBe(expected);
     }
 
-    expect(await readScore(db, 'usr_exh')).toBe(5);
+    expect(await readTestUserScore(db, 'usr_exh')).toBe(5);
 
     const events = await db
       .select()
@@ -178,43 +85,49 @@ describe('reputation engine unit rules and anti-farming guards', () => {
 
     const db = createDb(d1);
 
-    seedUser(sqlite, 'usr_author', 'case-author');
+    seedPlainTestUser(sqlite, 'usr_author', 'case-author', NOW);
 
-    seedUser(sqlite, 'usr_challenger', 'challenger');
-
-    const casesToRun: Array<
-      [string, string, 'ADDRESSED' | 'CONFIRMED_FATAL', boolean, ChallengeBasis, number]
-    > = [
-      ['chl_self', 'usr_author', 'ADDRESSED', true, 'EVIDENCE', 0],
-      ['chl_hyp', 'usr_challenger', 'ADDRESSED', true, 'HYPOTHESIS', 0],
-      ['chl_unv', 'usr_challenger', 'ADDRESSED', false, 'EVIDENCE', 0],
-      ['chl_ok', 'usr_challenger', 'ADDRESSED', true, 'EVIDENCE', 4],
-      ['chl_ok', 'usr_challenger', 'ADDRESSED', true, 'EVIDENCE', 0],
-      ['chl_fatal_self', 'usr_author', 'CONFIRMED_FATAL', false, 'EVIDENCE', 0],
-      ['chl_fatal_ok', 'usr_challenger', 'CONFIRMED_FATAL', false, 'EVIDENCE', 20],
-      ['chl_fatal_ok', 'usr_challenger', 'CONFIRMED_FATAL', false, 'EVIDENCE', 0],
-    ];
+    seedPlainTestUser(sqlite, 'usr_challenger', 'challenger', NOW);
 
     for (const [
-      index,
-      [challengeId, challengerId, kind, hasVerifiedLinkedExhibit, basis, expected],
-    ] of casesToRun.entries()) {
-      const delta = await awardChallengeReputation(db, {
-        challengeId,
-        challengerId,
-        caseAuthorId: 'usr_author',
-        kind,
-        hasVerifiedLinkedExhibit,
-        basis,
-        nowMs: NOW + index,
-      });
-
-      expect(delta).toBe(expected);
+      challengeId,
+      challengerId,
+      resolverId,
+      kind,
+      hasVerifiedLinkedExhibit,
+      basis,
+      expected,
+    ] of [
+      ['chl_self', 'usr_author', 'usr_mod', 'ADDRESSED', true, 'EVIDENCE', 0],
+      ['chl_self_r', 'usr_challenger', 'usr_challenger', 'ADDRESSED', true, 'EVIDENCE', 0],
+      ['chl_hyp', 'usr_challenger', 'usr_mod', 'ADDRESSED', true, 'HYPOTHESIS', 0],
+      ['chl_unv', 'usr_challenger', 'usr_mod', 'ADDRESSED', false, 'EVIDENCE', 0],
+      ['chl_ok', 'usr_challenger', 'usr_mod', 'ADDRESSED', true, 'EVIDENCE', 4],
+      ['chl_ok', 'usr_challenger', 'usr_mod', 'ADDRESSED', true, 'EVIDENCE', 0],
+      ['chl_f_self', 'usr_author', 'usr_mod', 'CONFIRMED_FATAL', false, 'EVIDENCE', 0],
+      ['chl_f_self_r', 'usr_challenger', 'usr_challenger', 'CONFIRMED_FATAL', false, 'EVIDENCE', 0],
+      ['chl_f_ok', 'usr_challenger', 'usr_mod', 'CONFIRMED_FATAL', false, 'EVIDENCE', 20],
+      ['chl_f_ok', 'usr_challenger', 'usr_mod', 'CONFIRMED_FATAL', false, 'EVIDENCE', 0],
+    ] as Array<
+      [string, string, string, 'ADDRESSED' | 'CONFIRMED_FATAL', boolean, ChallengeBasis, number]
+    >) {
+      expect(
+        await awardChallengeReputation(db, {
+          challengeId,
+          challengerId,
+          caseAuthorId: 'usr_author',
+          resolverId,
+          kind,
+          hasVerifiedLinkedExhibit,
+          basis,
+          nowMs: NOW,
+        }),
+      ).toBe(expected);
     }
 
-    expect(await readScore(db, 'usr_author')).toBe(0);
+    expect(await readTestUserScore(db, 'usr_author')).toBe(0);
 
-    expect(await readScore(db, 'usr_challenger')).toBe(24);
+    expect(await readTestUserScore(db, 'usr_challenger')).toBe(24);
   });
 
   it('requires reason >= 20 chars and activity for HONEST_SELF_DISMISS and terminal outcome for PRECEDENT_VERIFIED', async () => {
@@ -222,7 +135,7 @@ describe('reputation engine unit rules and anti-farming guards', () => {
 
     const db = createDb(d1);
 
-    seedUser(sqlite, 'usr_builder', 'builder');
+    seedPlainTestUser(sqlite, 'usr_builder', 'builder', NOW);
 
     const reason = 'Verified churn exceeds acquisition cost across pilot cohort.';
 
@@ -260,7 +173,7 @@ describe('reputation engine unit rules and anti-farming guards', () => {
       ).toBe(expected);
     }
 
-    expect(await readScore(db, 'usr_builder')).toBe(55);
+    expect(await readTestUserScore(db, 'usr_builder')).toBe(55);
   });
 
   it('tracks vote deltas, ignores self-votes, clamps net per-case vote rep to [-10, +50], and floors score at 0', async () => {
@@ -268,7 +181,7 @@ describe('reputation engine unit rules and anti-farming guards', () => {
 
     const db = createDb(d1);
 
-    seedUser(sqlite, 'usr_owner', 'owner');
+    seedPlainTestUser(sqlite, 'usr_owner', 'owner', NOW);
 
     for (const [voterId, prevVote, nextVote, expected] of [
       ['usr_owner', 0, 1, 0],
@@ -289,7 +202,7 @@ describe('reputation engine unit rules and anti-farming guards', () => {
       ).toBe(expected);
     }
 
-    expect(await readScore(db, 'usr_owner')).toBe(0);
+    expect(await readTestUserScore(db, 'usr_owner')).toBe(0);
 
     const sumVotes = async (caseId: string, count: number, nextVote: -1 | 1) => {
       let total = 0;
@@ -320,14 +233,14 @@ describe('reputation hooks and users.getByHandle profile API', () => {
 
     const db = createDb(d1);
 
-    const env = createBaseEnv(d1);
+    const env = createBaseTestEnv(d1, 'test-reputation-secret-0123456789abcdef012345');
 
-    const serverUrl = await startRpcServer(env);
+    const serverUrl = await startTestRpcServer(env, activeServers);
 
     const [author, challenger, mod] = await Promise.all([
-      createActor(env, serverUrl, 'alice@example.org', 'alice-dev', 'user', sqlite),
-      createActor(env, serverUrl, 'bob@example.org', 'bob-scout', 'user', sqlite),
-      createActor(env, serverUrl, 'mod@example.org', 'docket-mod', 'mod', sqlite),
+      createTestRpcActor(env, serverUrl, 'alice-dev', 'user', sqlite),
+      createTestRpcActor(env, serverUrl, 'bob-scout', 'user', sqlite),
+      createTestRpcActor(env, serverUrl, 'docket-mod', 'mod', sqlite),
     ]);
 
     const rpc = (apiKey?: string) =>
@@ -392,25 +305,25 @@ describe('reputation hooks and users.getByHandle profile API', () => {
 
     expect(persisted.updated).toBe(true);
 
-    expect(await readScore(db, author.userId)).toBe(5);
+    expect(await readTestUserScore(db, author.userId)).toBe(5);
 
     await modClient.exhibits.verify({ exhibitId: exhibit.id, verificationStatus: 'UNVERIFIED' });
 
-    expect(await readScore(db, author.userId)).toBe(0);
+    expect(await readTestUserScore(db, author.userId)).toBe(0);
 
     await modClient.exhibits.verify({ exhibitId: exhibit.id, verificationStatus: 'VERIFIED' });
 
-    expect(await readScore(db, author.userId)).toBe(5);
+    expect(await readTestUserScore(db, author.userId)).toBe(5);
 
     await authorClient.cases.vote({ caseId: caseOne.id, value: 1 });
 
     await challengerClient.cases.vote({ caseId: caseOne.id, value: 1 });
 
-    expect(await readScore(db, author.userId)).toBe(6);
+    expect(await readTestUserScore(db, author.userId)).toBe(6);
 
     await challengerClient.cases.vote({ caseId: caseOne.id, value: -1 });
 
-    expect(await readScore(db, author.userId)).toBe(4);
+    expect(await readTestUserScore(db, author.userId)).toBe(4);
 
     const addChallenge = (
       basis: ChallengeBasis,
@@ -429,21 +342,21 @@ describe('reputation hooks and users.getByHandle profile API', () => {
 
     const addressed = await addChallenge('EVIDENCE', 'DIST_RISK', 'HIGH', [exhibit.id]);
 
-    await challengerClient.challenges.resolve({ challengeId: addressed.id });
+    await modClient.challenges.resolve({ challengeId: addressed.id });
 
-    expect(await readScore(db, challenger.userId)).toBe(4);
+    expect(await readTestUserScore(db, challenger.userId)).toBe(4);
 
     const hypothesis = await addChallenge('HYPOTHESIS', 'TIMING', 'MEDIUM', []);
 
-    await challengerClient.challenges.resolve({ challengeId: hypothesis.id });
+    await modClient.challenges.resolve({ challengeId: hypothesis.id });
 
-    expect(await readScore(db, challenger.userId)).toBe(4);
+    expect(await readTestUserScore(db, challenger.userId)).toBe(4);
 
     const fatal = await addChallenge('EVIDENCE', 'FATAL_MOAT', 'CRITICAL', [exhibit.id]);
 
     await modClient.challenges.confirmFatal({ challengeId: fatal.id });
 
-    expect(await readScore(db, challenger.userId)).toBe(24);
+    expect(await readTestUserScore(db, challenger.userId)).toBe(24);
 
     sqlite
       .prepare(
@@ -471,7 +384,9 @@ describe('reputation hooks and users.getByHandle profile API', () => {
     const profile = await anonClient.users.getByHandle({ handle: 'alice-dev' });
 
     expect(profile.user.handle).toBe('alice-dev');
+
     expect(profile.user.reputationScore).toBe(4);
+
     expect('email' in profile.user).toBe(false);
 
     expect(profile.stats).toEqual({
@@ -483,17 +398,21 @@ describe('reputation hooks and users.getByHandle profile API', () => {
     });
 
     expect(profile.recentCases.map((item) => item.id)).not.toContain(hiddenCase.id);
+
     expect(profile.recentCases).toHaveLength(2);
+
     expect(profile.recentReputationEvents.length).toBeGreaterThanOrEqual(4);
 
     const challengerProfile = await anonClient.users.getByHandle({ handle: 'bob-scout' });
 
     expect(challengerProfile.stats.fatalChallenges).toBe(1);
+
     expect(challengerProfile.user.reputationScore).toBe(24);
 
     const missingRes = await postProfile('nobody-here');
 
     expect(missingRes.status).toBe(404);
+
     expect(missingRes.headers.get('cache-control') ?? '').not.toMatch(/public/i);
   });
 });

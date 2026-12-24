@@ -1,7 +1,5 @@
 import type { ChallengeBasis, PrecedentOutcome } from '@judexlabs/docket-protocol';
-import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DocketDb } from '../db/index.ts';
-import { reputationEvents, user } from '../db/schema.ts';
 
 const EXHIBIT_VERIFIED_POINTS = 5;
 
@@ -25,43 +23,21 @@ const TERMINAL_PRECEDENT_OUTCOMES = new Set<PrecedentOutcome>([
   'SHUTDOWN_CONFIRMED_KILL',
 ]);
 
-async function sumReputationEvents(
-  db: DocketDb,
-  userId: string,
-  reasons: readonly string[],
-  refId: string,
-) {
-  const [row] = await db
-    .select({ total: sql<number>`coalesce(sum(${reputationEvents.delta}), 0)` })
-    .from(reputationEvents)
-    .where(
-      and(
-        eq(reputationEvents.userId, userId),
-        inArray(reputationEvents.reason, [...reasons]),
-        eq(reputationEvents.refId, refId),
-      ),
-    );
-
-  return Number(row?.total ?? 0);
-}
-
-async function hasReputationEvent(db: DocketDb, userId: string, reason: string, refId: string) {
-  const existing = await db
-    .select({ id: reputationEvents.id })
-    .from(reputationEvents)
-    .where(
-      and(
-        eq(reputationEvents.userId, userId),
-        eq(reputationEvents.reason, reason),
-        eq(reputationEvents.refId, refId),
-      ),
+function buildScoreUpdateStatement(db: DocketDb, userId: string, eventId: string) {
+  return db.$client
+    .prepare(
+      `UPDATE user
+       SET reputation_score = MAX(
+         0,
+         reputation_score + (SELECT delta FROM reputation_events WHERE id = ?)
+       )
+       WHERE id = ?
+         AND EXISTS (SELECT 1 FROM reputation_events WHERE id = ?)`,
     )
-    .limit(1);
-
-  return existing.length > 0;
+    .bind(eventId, userId, eventId);
 }
 
-async function applyReputationEvent(
+async function applyOnceReputationEvent(
   db: DocketDb,
   input: {
     userId: string;
@@ -75,23 +51,35 @@ async function applyReputationEvent(
     return 0;
   }
 
-  await db.insert(reputationEvents).values({
-    id: `rep_${crypto.randomUUID()}`,
-    userId: input.userId,
-    delta: input.delta,
-    reason: input.reason,
-    refId: input.refId,
-    createdAt: input.nowMs,
-  });
+  const eventId = `rep_${crypto.randomUUID()}`;
 
-  await db
-    .update(user)
-    .set({
-      reputationScore: sql`MAX(0, ${user.reputationScore} + ${input.delta})`,
-    })
-    .where(eq(user.id, input.userId));
+  const insertStmt = db.$client
+    .prepare(
+      `INSERT INTO reputation_events (id, user_id, delta, reason, ref_id, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM reputation_events
+         WHERE user_id = ? AND reason = ? AND ref_id = ?
+       )
+       RETURNING delta`,
+    )
+    .bind(
+      eventId,
+      input.userId,
+      input.delta,
+      input.reason,
+      input.refId,
+      input.nowMs,
+      input.userId,
+      input.reason,
+      input.refId,
+    );
 
-  return input.delta;
+  const updateStmt = buildScoreUpdateStatement(db, input.userId, eventId);
+
+  const [insertResult] = await db.$client.batch<{ delta: number }>([insertStmt, updateStmt]);
+
+  return Number(insertResult?.results?.[0]?.delta ?? 0);
 }
 
 export async function syncExhibitVerificationReputation(
@@ -103,28 +91,49 @@ export async function syncExhibitVerificationReputation(
     nowMs?: number;
   },
 ) {
-  const currentNet = await sumReputationEvents(
-    db,
-    input.authorId,
-    ['EXHIBIT_VERIFIED', 'EXHIBIT_UNVERIFIED'],
-    input.exhibitId,
-  );
+  const eventId = `rep_${crypto.randomUUID()}`;
 
   const targetNet = input.verified ? EXHIBIT_VERIFIED_POINTS : 0;
 
-  const delta = targetNet - currentNet;
+  const nowMs = input.nowMs ?? Date.now();
 
-  if (delta === 0) {
-    return 0;
-  }
+  const insertStmt = db.$client
+    .prepare(
+      `INSERT INTO reputation_events (id, user_id, delta, reason, ref_id, created_at)
+       SELECT
+         ?,
+         ?,
+         (? - current_net),
+         CASE WHEN (? - current_net) > 0 THEN 'EXHIBIT_VERIFIED' ELSE 'EXHIBIT_UNVERIFIED' END,
+         ?,
+         ?
+       FROM (
+         SELECT COALESCE(SUM(delta), 0) AS current_net
+         FROM reputation_events
+         WHERE user_id = ?
+           AND reason IN ('EXHIBIT_VERIFIED', 'EXHIBIT_UNVERIFIED')
+           AND ref_id = ?
+       )
+       WHERE (? - current_net) != 0
+       RETURNING delta`,
+    )
+    .bind(
+      eventId,
+      input.authorId,
+      targetNet,
+      targetNet,
+      input.exhibitId,
+      nowMs,
+      input.authorId,
+      input.exhibitId,
+      targetNet,
+    );
 
-  return applyReputationEvent(db, {
-    userId: input.authorId,
-    delta,
-    reason: delta > 0 ? 'EXHIBIT_VERIFIED' : 'EXHIBIT_UNVERIFIED',
-    refId: input.exhibitId,
-    nowMs: input.nowMs ?? Date.now(),
-  });
+  const updateStmt = buildScoreUpdateStatement(db, input.authorId, eventId);
+
+  const [insertResult] = await db.$client.batch<{ delta: number }>([insertStmt, updateStmt]);
+
+  return Number(insertResult?.results?.[0]?.delta ?? 0);
 }
 
 export async function awardChallengeReputation(
@@ -133,6 +142,7 @@ export async function awardChallengeReputation(
     challengeId: string;
     challengerId: string;
     caseAuthorId: string;
+    resolverId?: string;
     kind: 'ADDRESSED' | 'CONFIRMED_FATAL';
     hasVerifiedLinkedExhibit: boolean;
     basis: ChallengeBasis;
@@ -143,18 +153,16 @@ export async function awardChallengeReputation(
     return 0;
   }
 
+  if (input.resolverId !== undefined && input.resolverId === input.challengerId) {
+    return 0;
+  }
+
   if (input.kind === 'ADDRESSED') {
-    if (input.basis !== 'EVIDENCE' || !input.hasVerifiedLinkedExhibit) {
+    if (!input.resolverId || input.basis !== 'EVIDENCE' || !input.hasVerifiedLinkedExhibit) {
       return 0;
     }
 
-    if (
-      await hasReputationEvent(db, input.challengerId, 'CHALLENGE_ADDRESSED', input.challengeId)
-    ) {
-      return 0;
-    }
-
-    return applyReputationEvent(db, {
+    return applyOnceReputationEvent(db, {
       userId: input.challengerId,
       delta: CHALLENGE_ADDRESSED_POINTS,
       reason: 'CHALLENGE_ADDRESSED',
@@ -163,13 +171,7 @@ export async function awardChallengeReputation(
     });
   }
 
-  if (
-    await hasReputationEvent(db, input.challengerId, 'CHALLENGE_CONFIRMED_FATAL', input.challengeId)
-  ) {
-    return 0;
-  }
-
-  return applyReputationEvent(db, {
+  return applyOnceReputationEvent(db, {
     userId: input.challengerId,
     delta: CHALLENGE_CONFIRMED_FATAL_POINTS,
     reason: 'CHALLENGE_CONFIRMED_FATAL',
@@ -195,11 +197,7 @@ export async function awardHonestSelfDismissReputation(
     return 0;
   }
 
-  if (await hasReputationEvent(db, input.authorId, 'HONEST_SELF_DISMISS', input.caseId)) {
-    return 0;
-  }
-
-  return applyReputationEvent(db, {
+  return applyOnceReputationEvent(db, {
     userId: input.authorId,
     delta: HONEST_SELF_DISMISS_POINTS,
     reason: 'HONEST_SELF_DISMISS',
@@ -221,11 +219,7 @@ export async function awardPrecedentVerifiedReputation(
     return 0;
   }
 
-  if (await hasReputationEvent(db, input.authorId, 'PRECEDENT_VERIFIED', input.precedentId)) {
-    return 0;
-  }
-
-  return applyReputationEvent(db, {
+  return applyOnceReputationEvent(db, {
     userId: input.authorId,
     delta: PRECEDENT_VERIFIED_POINTS,
     reason: 'PRECEDENT_VERIFIED',
@@ -255,29 +249,40 @@ export async function syncCaseVoteReputation(
     return 0;
   }
 
-  const currentNet = await sumReputationEvents(
-    db,
-    input.caseAuthorId,
-    ['CASE_VOTE_DELTA'],
-    input.caseId,
-  );
+  const eventId = `rep_${crypto.randomUUID()}`;
 
-  const clampedNextNet = Math.max(
-    CASE_VOTE_REP_MIN,
-    Math.min(CASE_VOTE_REP_MAX, currentNet + rawDelta),
-  );
+  const nowMs = input.nowMs ?? Date.now();
 
-  const appliedDelta = clampedNextNet - currentNet;
+  const insertStmt = db.$client
+    .prepare(
+      `INSERT INTO reputation_events (id, user_id, delta, reason, ref_id, created_at)
+       SELECT ?, ?, (clamped_net - current_net), 'CASE_VOTE_DELTA', ?, ?
+       FROM (
+         SELECT current_net, MIN(?, MAX(?, current_net + ?)) AS clamped_net
+         FROM (
+           SELECT COALESCE(SUM(delta), 0) AS current_net
+           FROM reputation_events
+           WHERE user_id = ? AND reason = 'CASE_VOTE_DELTA' AND ref_id = ?
+         )
+       )
+       WHERE (clamped_net - current_net) != 0
+       RETURNING delta`,
+    )
+    .bind(
+      eventId,
+      input.caseAuthorId,
+      input.caseId,
+      nowMs,
+      CASE_VOTE_REP_MAX,
+      CASE_VOTE_REP_MIN,
+      rawDelta,
+      input.caseAuthorId,
+      input.caseId,
+    );
 
-  if (appliedDelta === 0) {
-    return 0;
-  }
+  const updateStmt = buildScoreUpdateStatement(db, input.caseAuthorId, eventId);
 
-  return applyReputationEvent(db, {
-    userId: input.caseAuthorId,
-    delta: appliedDelta,
-    reason: 'CASE_VOTE_DELTA',
-    refId: input.caseId,
-    nowMs: input.nowMs ?? Date.now(),
-  });
+  const [insertResult] = await db.$client.batch<{ delta: number }>([insertStmt, updateStmt]);
+
+  return Number(insertResult?.results?.[0]?.delta ?? 0);
 }

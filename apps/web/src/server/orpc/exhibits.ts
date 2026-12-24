@@ -5,7 +5,7 @@ import {
   validateExhibitUrl,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { exhibits } from '../../db/schema.ts';
 import { tryConsumeDailyBudget } from '../budgets.ts';
@@ -156,8 +156,19 @@ export const exhibitsRouter = {
           httpStatus: input.httpStatus ?? existing.httpStatus,
           verifiedAt: input.verificationStatus === 'VERIFIED' ? nowMs : null,
         })
-        .where(eq(exhibits.id, existing.id))
+        .where(
+          and(
+            eq(exhibits.id, existing.id),
+            eq(exhibits.verificationStatus, existing.verificationStatus),
+          ),
+        )
         .returning();
+
+      if (!updated) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Exhibit verification status changed concurrently.',
+        });
+      }
 
       await recomputeCaseAggregates(context.db, existing.caseId, nowMs);
 
@@ -168,6 +179,6 @@ export const exhibitsRouter = {
         nowMs,
       });
 
-      return updated!;
+      return updated;
     }),
 };

@@ -5,10 +5,50 @@ import type { D1Database } from '@cloudflare/workers-types';
 
 const MIGRATIONS_DIR = resolve(import.meta.dirname, '../db/migrations');
 
+const statementRunners = new WeakMap<object, () => unknown>();
+
 function createPreparedStatement(sqlite: DatabaseSync, query: string, boundValues: unknown[] = []) {
   const params = () => boundValues as SQLInputValue[];
 
-  return {
+  const executeSync = () => {
+    const stmt = sqlite.prepare(query);
+
+    if (stmt.columns().length > 0) {
+      const rows = stmt.all(...params()) as Record<string, unknown>[];
+
+      return {
+        results: rows,
+        success: true,
+        meta: {
+          duration: 0,
+          changes: 0,
+          last_row_id: 0,
+          changed_db: false,
+          size_after: 0,
+          rows_read: rows.length,
+          rows_written: 0,
+        },
+      };
+    }
+
+    const result = stmt.run(...params());
+
+    return {
+      results: [],
+      success: true,
+      meta: {
+        duration: 0,
+        changes: Number(result.changes),
+        last_row_id: Number(result.lastInsertRowid),
+        changed_db: Number(result.changes) > 0,
+        size_after: 0,
+        rows_read: 0,
+        rows_written: Number(result.changes),
+      },
+    };
+  };
+
+  const prepared = {
     bind(...values: unknown[]) {
       return createPreparedStatement(sqlite, query, values);
     },
@@ -81,6 +121,10 @@ function createPreparedStatement(sqlite: DatabaseSync, query: string, boundValue
       };
     },
   };
+
+  statementRunners.set(prepared, executeSync);
+
+  return prepared;
 }
 
 export function createTestD1() {
@@ -103,13 +147,25 @@ export function createTestD1() {
       return createPreparedStatement(sqlite, query);
     },
     async batch<T = unknown>(statements: Array<{ all: () => Promise<T> }>) {
-      const results: T[] = [];
+      const allSync = statements.every((stmt) => statementRunners.has(stmt));
 
-      for (const stmt of statements) {
-        results.push(await stmt.all());
+      sqlite.exec('BEGIN IMMEDIATE;');
+
+      try {
+        const results: T[] = [];
+
+        for (const stmt of statements) {
+          results.push(allSync ? (statementRunners.get(stmt)!() as T) : await stmt.all());
+        }
+
+        sqlite.exec('COMMIT;');
+
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK;');
+
+        throw error;
       }
-
-      return results;
     },
     async exec(query: string) {
       sqlite.exec(query);
