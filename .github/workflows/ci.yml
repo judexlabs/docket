@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - release
+  pull_request:
+    branches:
+      - release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages and web app
+        run: pnpm build
+
+      - name: Lint and typecheck
+        run: pnpm lint
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Verify public hygiene
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const { readFileSync } = require("node:fs");
+            const pathPatterns = ["/" + "Users/", "/" + "home/"];
+            const depCheckExts = /\.(json|jsonc|ya?ml|mjs|cjs|js|ts|tsx)$/;
+            const relParent = "file:" + "../";
+            const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
+              .split("\0")
+              .filter(Boolean);
+            const hits = [];
+            for (const file of files) {
+              const content = readFileSync(file, "utf8");
+              for (const pattern of pathPatterns) {
+                if (content.includes(pattern)) {
+                  hits.push(`${file} contains "${pattern}"`);
+                }
+              }
+              if (depCheckExts.test(file) && content.includes(relParent)) {
+                hits.push(`${file} contains "${relParent}"`);
+              }
+            }
+            if (hits.length > 0) {
+              console.error("Public hygiene check failed:\n" + hits.join("\n"));
+              process.exit(1);
+            }
+            console.log(`Public hygiene check passed across ${files.length} tracked files.`);
+          '
+
+      - name: Dry-run package tarballs
+        run: |
+          pnpm --filter @judexlabs/docket-protocol pack --dry-run
+          pnpm --filter @judexlabs/docket pack --dry-run
+          pnpm --filter @judexlabs/docket-mcp pack --dry-run

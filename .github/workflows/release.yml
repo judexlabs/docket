@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '@judexlabs/docket-protocol@*'
+      - '@judexlabs/docket@*'
+      - '@judexlabs/docket-mcp@*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to verify and publish (e.g. @judexlabs/docket-protocol@0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify release tag, manifests, and changelog
+        id: verify
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          node tools/verify-release-tag.mjs \
+            --tag "${TAG}" \
+            --github-output "${GITHUB_OUTPUT}" \
+            --notes-out /tmp/release-notes.md
+
+      - name: Build packages and web app
+        run: pnpm build
+
+      - name: Lint and typecheck
+        run: pnpm lint
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Check whether version is already published on npm
+        id: check_published
+        env:
+          PKG_NAME: ${{ steps.verify.outputs.package_name }}
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          STDERR_FILE="$(mktemp)"
+          trap 'rm -f "${STDERR_FILE}"' EXIT
+          set +e
+          PUBLISHED_VERSION="$(npm view "${PKG_NAME}@${VERSION}" version 2>"${STDERR_FILE}")"
+          STATUS=$?
+          set -e
+          if [ "${STATUS}" -eq 0 ] && [ "${PUBLISHED_VERSION}" = "${VERSION}" ]; then
+            echo "already_published=true" >> "${GITHUB_OUTPUT}"
+            echo "Package ${PKG_NAME}@${VERSION} is already published on npm; skipping publish."
+            exit 0
+          fi
+          if [ "${STATUS}" -eq 0 ]; then
+            echo "Unexpected version output from npm view for ${PKG_NAME}@${VERSION}: ${PUBLISHED_VERSION}" >&2
+            cat "${STDERR_FILE}" >&2
+            exit 1
+          fi
+          if grep -qE 'E404|404 Not Found|is not in this registry' "${STDERR_FILE}"; then
+            echo "already_published=false" >> "${GITHUB_OUTPUT}"
+            echo "Package ${PKG_NAME}@${VERSION} is not yet published on npm."
+            exit 0
+          fi
+          echo "Failed to query npm registry for ${PKG_NAME}@${VERSION}:" >&2
+          cat "${STDERR_FILE}" >&2
+          exit "${STATUS}"
+
+      - name: Publish package with npm Trusted Publishing (OIDC)
+        if: steps.check_published.outputs.already_published == 'false'
+        env:
+          NODE_AUTH_TOKEN: ''
+          PKG_NAME: ${{ steps.verify.outputs.package_name }}
+          DIST_TAG: ${{ steps.verify.outputs.dist_tag }}
+        run: |
+          PACK_DIR="$(mktemp -d)"
+          trap 'rm -rf "${PACK_DIR}"' EXIT
+          pnpm --filter "${PKG_NAME}" pack --pack-destination "${PACK_DIR}"
+          TARBALL="$(find "${PACK_DIR}" -maxdepth 1 -name '*.tgz' -print -quit)"
+          if [ -z "${TARBALL}" ]; then
+            echo "Failed to locate packed tarball for ${PKG_NAME}." >&2
+            exit 1
+          fi
+          npm publish "${TARBALL}" --provenance --access public --tag "${DIST_TAG}"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          IS_PRERELEASE: ${{ steps.verify.outputs.is_prerelease }}
+          IS_LATEST_RELEASE: ${{ steps.verify.outputs.is_latest_release }}
+          NOTES_FILE: /tmp/release-notes.md
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              gh release edit "${TAG}" --title "${TAG}" --notes-file "${NOTES_FILE}" --prerelease=true
+            elif [ "${IS_LATEST_RELEASE}" = "true" ]; then
+              gh release edit "${TAG}" --title "${TAG}" --notes-file "${NOTES_FILE}" --prerelease=false --latest=true
+            else
+              gh release edit "${TAG}" --title "${TAG}" --notes-file "${NOTES_FILE}" --prerelease=false --latest=false
+            fi
+          elif [ "${IS_PRERELEASE}" = "true" ]; then
+            gh release create "${TAG}" --title "${TAG}" --notes-file "${NOTES_FILE}" --prerelease
+          elif [ "${IS_LATEST_RELEASE}" = "true" ]; then
+            gh release create "${TAG}" --title "${TAG}" --notes-file "${NOTES_FILE}" --latest
+          else
+            gh release create "${TAG}" --title "${TAG}" --notes-file "${NOTES_FILE}" --latest=false
+          fi
