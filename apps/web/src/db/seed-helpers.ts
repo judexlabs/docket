@@ -54,6 +54,8 @@ export function makeCase(input: {
   paragraphs: string[];
   lifecycleState: LifecycleState;
   voteScore: number;
+  dismissReason?: string | null;
+  editedAt?: number | null;
   createdAt: number;
   updatedAt: number;
   exhibits: SeedData['exhibits'];
@@ -100,9 +102,11 @@ export function makeCase(input: {
     commentCount: input.comments.length,
     precedentCount: input.precedents.length,
     voteScore: input.voteScore,
+    dismissReason: input.dismissReason ?? null,
     hiddenAt: null,
     hiddenReason: null,
     deletedAt: null,
+    editedAt: input.editedAt ?? null,
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
   } satisfies SeedData['cases'][number];
@@ -136,6 +140,7 @@ export function makeEval(input: {
       input.killCriteria,
       input.evidenceLedger,
     ),
+    panelRunId: null,
     createdAt: input.createdAt,
   } satisfies SeedData['evaluations'][number];
 }

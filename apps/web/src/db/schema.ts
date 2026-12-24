@@ -133,7 +133,10 @@ export const rateLimitBuckets = sqliteTable(
     count: integer('count').notNull().default(0),
     updatedAt: integer('updated_at').notNull(),
   },
-  (table) => [primaryKey({ columns: [table.userId, table.action, table.windowStart] })],
+  (table) => [
+    primaryKey({ columns: [table.userId, table.action, table.windowStart] }),
+    index('rate_limit_buckets_window_idx').on(table.windowStart),
+  ],
 );
 
 export const dailyBudgets = sqliteTable(
@@ -162,6 +165,7 @@ export const exhibitUrlCache = sqliteTable(
     snapshotSha256: text('snapshot_sha256').notNull(),
     excerptPreview: text('excerpt_preview').notNull(),
     verificationStatus: text('verification_status').notNull(),
+    fetchSource: text('fetch_source').notNull().default('fetch'),
     expiresAt: integer('expires_at').notNull(),
     createdAt: integer('created_at').notNull(),
   },
@@ -170,6 +174,10 @@ export const exhibitUrlCache = sqliteTable(
     check(
       'exhibit_url_cache_status_check',
       sql`${table.verificationStatus} IN ('PENDING', 'VERIFIED', 'UNVERIFIED')`,
+    ),
+    check(
+      'exhibit_url_cache_fetch_source_check',
+      sql`${table.fetchSource} IN ('fetch', 'browser')`,
     ),
   ],
 );
@@ -202,9 +210,11 @@ export const cases = sqliteTable(
     commentCount: integer('comment_count').notNull().default(0),
     precedentCount: integer('precedent_count').notNull().default(0),
     voteScore: integer('vote_score').notNull().default(0),
+    dismissReason: text('dismiss_reason'),
     hiddenAt: integer('hidden_at'),
     hiddenReason: text('hidden_reason'),
     deletedAt: integer('deleted_at'),
+    editedAt: integer('edited_at'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
@@ -214,6 +224,9 @@ export const cases = sqliteTable(
     index('cases_category_heat_idx').on(table.category, table.heatScore),
     index('cases_created_at_idx').on(table.createdAt),
     index('cases_author_id_idx').on(table.authorId),
+    index('cases_lifecycle_score_id_idx').on(table.lifecycleState, table.scoreComposite, table.id),
+    index('cases_lifecycle_updated_id_idx').on(table.lifecycleState, table.updatedAt, table.id),
+    index('cases_author_created_idx').on(table.authorId, table.createdAt),
     check(
       'cases_lifecycle_state_check',
       sql`${table.lifecycleState} IN ('FILED', 'EXAMINING', 'VIABLE', 'CHALLENGED', 'DISMISSED', 'PRECEDENT')`,
@@ -242,12 +255,18 @@ export const exhibits = sqliteTable(
     r2SnapshotKey: text('r2_snapshot_key'),
     httpStatus: integer('http_status'),
     verificationStatus: text('verification_status').notNull().default('PENDING'),
+    excerptMatchStatus: text('excerpt_match_status').notNull().default('PENDING'),
+    excerptMatchScore: real('excerpt_match_score'),
+    fetchedPreview: text('fetched_preview'),
+    verificationNote: text('verification_note'),
     capturedAt: integer('captured_at').notNull(),
     verifiedAt: integer('verified_at'),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [
     index('exhibits_case_id_idx').on(table.caseId),
+    index('exhibits_status_created_idx').on(table.verificationStatus, table.createdAt),
+    index('exhibits_author_created_idx').on(table.authorId, table.createdAt),
     check(
       'exhibits_signal_type_check',
       sql`${table.signalType} IN ('USER_COMPLAINT', 'COMPETITOR_PRICING', 'SEARCH_TREND', 'OPEN_ISSUE', 'FIELD_DATA', 'OTHER')`,
@@ -255,6 +274,10 @@ export const exhibits = sqliteTable(
     check(
       'exhibits_verification_status_check',
       sql`${table.verificationStatus} IN ('PENDING', 'VERIFIED', 'UNVERIFIED')`,
+    ),
+    check(
+      'exhibits_excerpt_match_status_check',
+      sql`${table.excerptMatchStatus} IN ('PENDING', 'EXACT', 'PARTIAL', 'MISMATCH', 'UNCHECKED')`,
     ),
   ],
 );
@@ -279,11 +302,45 @@ export const challenges = sqliteTable(
   },
   (table) => [
     index('challenges_case_id_idx').on(table.caseId),
+    index('challenges_author_created_idx').on(table.authorId, table.createdAt),
     check('challenges_basis_check', sql`${table.basis} IN ('EVIDENCE', 'HYPOTHESIS')`),
     check('challenges_severity_check', sql`${table.severity} IN ('CRITICAL', 'HIGH', 'MEDIUM')`),
     check(
       'challenges_status_check',
       sql`${table.status} IN ('OPEN', 'ADDRESSED', 'CONFIRMED_FATAL')`,
+    ),
+  ],
+);
+
+export const panelRuns = sqliteTable(
+  'panel_runs',
+  {
+    id: text('id').primaryKey(),
+    caseId: text('case_id')
+      .notNull()
+      .references(() => cases.id, { onDelete: 'cascade' }),
+    triggeredBy: text('triggered_by')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('QUEUED'),
+    seatsCompleted: integer('seats_completed').notNull().default(0),
+    seatsTotal: integer('seats_total').notNull().default(4),
+    evaluationIdsJson: text('evaluation_ids_json').notNull().default('[]'),
+    consensusVerdict: text('consensus_verdict'),
+    synthesisJson: text('synthesis_json'),
+    errorMessage: text('error_message'),
+    createdAt: integer('created_at').notNull(),
+    completedAt: integer('completed_at'),
+  },
+  (table) => [
+    index('panel_runs_case_created_idx').on(table.caseId, table.createdAt),
+    check(
+      'panel_runs_status_check',
+      sql`${table.status} IN ('QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL', 'FAILED')`,
+    ),
+    check(
+      'panel_runs_verdict_check',
+      sql`${table.consensusVerdict} IS NULL OR ${table.consensusVerdict} IN ('VIABLE', 'CHALLENGED', 'FATAL_KILL', 'NEEDS_EVIDENCE')`,
     ),
   ],
 );
@@ -303,10 +360,12 @@ export const evaluations = sqliteTable(
     evidenceLedgerJson: text('evidence_ledger_json').notNull(),
     summary: text('summary').notNull(),
     openuiSpec: text('openui_spec').notNull(),
+    panelRunId: text('panel_run_id').references(() => panelRuns.id, { onDelete: 'set null' }),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [
     index('evaluations_case_role_idx').on(table.caseId, table.panelRole, table.createdAt),
+    index('evaluations_panel_run_idx').on(table.panelRunId),
     check(
       'evaluations_panel_role_check',
       sql`${table.panelRole} IN ('INTAKE_TRIAGE', 'DISTRIBUTION_RED_TEAM', 'MONETIZATION_RED_TEAM', 'MOAT_RED_TEAM')`,
@@ -354,13 +413,22 @@ export const precedents = sqliteTable(
     liveUrl: text('live_url'),
     outcome: text('outcome').notNull(),
     summary: text('summary').notNull(),
+    verificationStatus: text('verification_status').notNull().default('PENDING'),
+    verifiedBy: text('verified_by').references(() => user.id, { onDelete: 'set null' }),
+    verifiedAt: integer('verified_at'),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [
     index('precedents_case_id_idx').on(table.caseId),
+    index('precedents_status_created_idx').on(table.verificationStatus, table.createdAt),
+    index('precedents_author_created_idx').on(table.authorId, table.createdAt),
     check(
       'precedents_outcome_check',
       sql`${table.outcome} IN ('SHIPPED_ACTIVE', 'SHIPPED_PIVOTED', 'SHUTDOWN_CONFIRMED_KILL', 'IN_PROGRESS')`,
+    ),
+    check(
+      'precedents_verification_status_check',
+      sql`${table.verificationStatus} IN ('PENDING', 'VERIFIED', 'REJECTED')`,
     ),
   ],
 );
@@ -395,5 +463,8 @@ export const reputationEvents = sqliteTable(
     refId: text('ref_id'),
     createdAt: integer('created_at').notNull(),
   },
-  (table) => [index('reputation_events_user_idx').on(table.userId, table.createdAt)],
+  (table) => [
+    index('reputation_events_user_idx').on(table.userId, table.createdAt),
+    index('reputation_events_lookup_idx').on(table.userId, table.reason, table.refId),
+  ],
 );

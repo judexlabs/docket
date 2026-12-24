@@ -52,10 +52,23 @@ describe('schema exports', () => {
     expect(schema.exhibits).toBeDefined();
     expect(schema.challenges).toBeDefined();
     expect(schema.evaluations).toBeDefined();
+    expect(schema.panelRuns).toBeDefined();
     expect(schema.comments).toBeDefined();
     expect(schema.precedents).toBeDefined();
     expect(schema.caseVotes).toBeDefined();
     expect(schema.reputationEvents).toBeDefined();
+
+    expect(schema.cases.dismissReason).toBeDefined();
+    expect(schema.cases.editedAt).toBeDefined();
+    expect(schema.exhibits.excerptMatchStatus).toBeDefined();
+    expect(schema.exhibits.excerptMatchScore).toBeDefined();
+    expect(schema.exhibits.fetchedPreview).toBeDefined();
+    expect(schema.exhibits.verificationNote).toBeDefined();
+    expect(schema.exhibitUrlCache.fetchSource).toBeDefined();
+    expect(schema.precedents.verificationStatus).toBeDefined();
+    expect(schema.precedents.verifiedBy).toBeDefined();
+    expect(schema.precedents.verifiedAt).toBeDefined();
+    expect(schema.evaluations.panelRunId).toBeDefined();
   });
 });
 
@@ -419,5 +432,25 @@ describe('0000_init.sql migration', () => {
         )
         .run(sampleCaseId, seed.users[2]!.id, now),
     ).toThrow();
+
+    const verifiedExhibits = db
+      .prepare(
+        `SELECT DISTINCT excerpt_match_status AS s FROM exhibits WHERE verification_status = 'VERIFIED'`,
+      )
+      .all() as Array<{ s: string }>;
+
+    expect(verifiedExhibits).toEqual([{ s: 'EXACT' }]);
+
+    const verifiedPrecedents = db
+      .prepare(`SELECT DISTINCT verification_status AS s FROM precedents`)
+      .all() as Array<{ s: string }>;
+
+    expect(verifiedPrecedents).toEqual([{ s: 'VERIFIED' }]);
+
+    const dismissedCase = db
+      .prepare(`SELECT dismiss_reason FROM cases WHERE id = 'case_ai_commit'`)
+      .get() as { dismiss_reason: string | null };
+
+    expect(dismissedCase.dismiss_reason).toBeTruthy();
   });
 });

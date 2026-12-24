@@ -49,12 +49,18 @@ type SeedCase = {
   commentCount: number;
   precedentCount: number;
   voteScore: number;
+  dismissReason: string | null;
   hiddenAt: number | null;
   hiddenReason: string | null;
   deletedAt: number | null;
+  editedAt: number | null;
   createdAt: number;
   updatedAt: number;
 };
+
+type ExcerptMatchStatus = 'PENDING' | 'EXACT' | 'PARTIAL' | 'MISMATCH' | 'UNCHECKED';
+
+type PrecedentVerificationStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
 
 type SeedExhibit = {
   id: string;
@@ -67,6 +73,10 @@ type SeedExhibit = {
   r2SnapshotKey: string | null;
   httpStatus: number | null;
   verificationStatus: VerificationStatus;
+  excerptMatchStatus: ExcerptMatchStatus;
+  excerptMatchScore: number | null;
+  fetchedPreview: string | null;
+  verificationNote: string | null;
   capturedAt: number;
   verifiedAt: number | null;
   createdAt: number;
@@ -96,6 +106,7 @@ type SeedEvaluation = {
   evidenceLedgerJson: string;
   summary: string;
   openuiSpec: string;
+  panelRunId: string | null;
   createdAt: number;
 };
 
@@ -121,6 +132,9 @@ type SeedPrecedent = {
   liveUrl: string | null;
   outcome: PrecedentOutcome;
   summary: string;
+  verificationStatus: PrecedentVerificationStatus;
+  verifiedBy: string | null;
+  verifiedAt: number | null;
   createdAt: number;
 };
 
