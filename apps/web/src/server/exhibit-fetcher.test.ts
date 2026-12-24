@@ -930,4 +930,49 @@ describe('verifyExhibitUrl', () => {
       verification_note: 'EXCERPT_MISMATCH',
     });
   });
+
+  it('preserves angle brackets in browser-rendered plain text during grounding and caching', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    seedUser(sqlite, 'u_angles');
+
+    const db = createDb(d1);
+
+    const nowMs = Date.UTC(2026, 11, 24, 13, 0, 0);
+
+    const targetExcerpt = 'latency < 50ms and cost < $10/mo with verified pain signal';
+
+    const renderedText = `Pricing benchmarks show ${targetExcerpt} across production workloads.`;
+
+    const result = await verifyExhibitUrl('https://example.com/spa-benchmarks', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+      userId: 'u_angles',
+      nowMs,
+      submittedExcerpt: targetExcerpt,
+      fetchFn: async () =>
+        new Response('<html><body><div id="root"></div></body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      browser: {
+        async renderText() {
+          return renderedText;
+        },
+      },
+    });
+
+    expect(result.source).toBe('browser');
+    expect(result.fetchSource).toBe('browser');
+    expect(result.excerptMatchStatus).toBe('EXACT');
+    expect(result.excerptMatchScore).toBe(1);
+    expect(result.verificationStatus).toBe('VERIFIED');
+    expect(result.verificationNote).toBeNull();
+    expect(result.excerptText).toBe(renderedText);
+
+    const [cached] = await db.select().from(exhibitUrlCache);
+
+    expect(cached?.fetchSource).toBe('browser');
+    expect(cached?.excerptPreview).toBe(renderedText);
+  });
 });

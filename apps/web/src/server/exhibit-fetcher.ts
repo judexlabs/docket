@@ -18,11 +18,7 @@ import {
   putSnapshotIfConfigured,
   upsertUrlCache,
 } from './grounding-cache.ts';
-import {
-  extractReadableTextFromHtml,
-  extractTextFromBody,
-  readBoundedBody,
-} from './html-snapshot.ts';
+import { extractTextFromBody, readBoundedBody } from './html-snapshot.ts';
 import { consumeRateLimit } from './rate-limit.ts';
 
 const MIN_L1_TEXT_CHARS = 200;
@@ -152,7 +148,7 @@ async function runBrowserWithGuards(targetUrl: string, deps: VerifyExhibitDeps, 
       AbortSignal.timeout(FETCH_TIMEOUT_MS),
     );
 
-    return { ok: true as const, text: extractReadableTextFromHtml(rendered) };
+    return { ok: true as const, text: extractTextFromBody(rendered, 'text/plain') };
   } catch {
     return { ok: false as const, degradedReason: 'Browser run failed; degraded to HTTP fetch.' };
   } finally {
