@@ -11,6 +11,7 @@ import { Link, createFileRoute } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AiPanelSection } from '@/components/cases/ai-panel-section.tsx';
+import { buildByokHeaders } from '@/components/cases/byok-controls.tsx';
 import { CaseDossierHeader } from '@/components/cases/case-dossier-header.tsx';
 import { ChallengeList } from '@/components/cases/challenge-list.tsx';
 import { CommentThread } from '@/components/cases/comment-thread.tsx';
@@ -28,6 +29,7 @@ import type {
   PrecedentItem,
 } from '@/lib/case/types.ts';
 import { createDocketRpcClient } from '@/lib/orpc-client.ts';
+import type { ByokProvider } from '@/server/ai/rubrics.ts';
 import { loadCaseBySlug } from '@/server/web-loaders.ts';
 
 type DossierData = NonNullable<Awaited<ReturnType<typeof loadCaseBySlug>>['dossier']>;
@@ -275,9 +277,19 @@ function CaseDossierPage() {
     await refreshDossier();
   }
 
-  async function handleTriggerEvaluation(panelRole: PanelRole, byokKey: string) {
+  async function handleTriggerEvaluation(
+    panelRole: PanelRole,
+    byokKey: string,
+    byokMeta?: { provider: ByokProvider; model: string },
+  ) {
+    const headers = buildByokHeaders({
+      apiKey: byokKey,
+      provider: byokMeta?.provider ?? 'openai',
+      model: byokMeta?.model,
+    });
+
     const rpc = createDocketRpcClient({
-      headers: byokKey ? { 'x-ai-api-key': byokKey } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
     });
 
     await rpc.evaluations.trigger({ caseId: dossier!.id, panelRole });

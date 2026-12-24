@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vite-plus/test';
 import { createDb } from '../../db/index.ts';
@@ -9,7 +10,27 @@ import { runStructuredEvaluation } from './evaluate.ts';
 import { createAiLanguageModel, resolveAiProviderConfig } from './provider.ts';
 import { buildPanelRoleInstructions, resolveAiTier } from './rubrics.ts';
 
-type CapturedCall = Parameters<MockLanguageModelV4['doGenerate']>[0];
+type CapturedCall = Parameters<MockLanguageModelV4['doStream']>[0];
+
+function streamTextPayload(payload: string) {
+  return {
+    stream: simulateReadableStream({
+      chunks: [
+        { type: 'text-start' as const, id: 't1' },
+        { type: 'text-delta' as const, id: 't1', delta: payload },
+        { type: 'text-end' as const, id: 't1' },
+        {
+          type: 'finish' as const,
+          finishReason: { unified: 'stop' as const, raw: 'stop' },
+          usage: {
+            inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 120, text: 120, reasoning: 0 },
+          },
+        },
+      ],
+    }),
+  };
+}
 
 const SAMPLE_CASE = {
   id: 'case_quota_01',
@@ -58,35 +79,40 @@ function countRows(sqlite: ReturnType<typeof createTestD1>['sqlite'], table: str
   return row.count;
 }
 
-function createNarrativeModel(capturedCalls: CapturedCall[]) {
+function createDraftModel(capturedCalls: CapturedCall[]) {
   return new MockLanguageModelV4({
     provider: 'openai',
     modelId: 'test-model-v1',
-    doGenerate: async (callOptions) => {
+    doStream: async (callOptions) => {
       capturedCalls.push(callOptions);
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              reply: 'Validate invoice PDF access before writing parsers.',
-              nextExperiment: {
-                title: 'Collect 5 redacted carrier invoices',
-                hypothesis: 'Brokers feel pain enough to share redacted PDFs.',
-                successMetric: '3+ valid PDF pairs received.',
-                falsificationThreshold: 'Zero invoices shared after 15 outreach messages.',
-              },
-            }),
+      return streamTextPayload(
+        JSON.stringify({
+          readiness: 'NEEDS_EVIDENCE',
+          missingSignals: ['Verified broker invoice sample'],
+          weakAssumptions: ['Brokers will email PDFs before TMS integration'],
+          suggestedSearchQueries: ['"freight broker" detention invoice manual'],
+          summary: 'Validate invoice PDF access before writing parsers.',
+          nextExperiment: {
+            title: 'Collect 5 redacted carrier invoices',
+            hypothesis: 'Brokers feel pain enough to share redacted PDFs.',
+            successMetric: '3+ valid PDF pairs received.',
+            falsificationThreshold: 'Zero invoices shared after 15 outreach messages.',
           },
-        ],
-        finishReason: { unified: 'stop', raw: 'stop' },
-        usage: {
-          inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 120, text: 120, reasoning: 0 },
-        },
-        warnings: [],
-      };
+        }),
+      );
+    },
+  });
+}
+
+function createCopilotModel(capturedCalls: CapturedCall[]) {
+  return new MockLanguageModelV4({
+    provider: 'openai',
+    modelId: 'test-model-v1',
+    doStream: async (callOptions) => {
+      capturedCalls.push(callOptions);
+
+      return streamTextPayload('Validate invoice PDF access before writing parsers.');
     },
   });
 }
@@ -117,7 +143,7 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
       db,
       userId: 'usr_global_01',
       modelFactory: () => ({
-        model: createNarrativeModel(capturedCalls),
+        model: createCopilotModel(capturedCalls),
         provider: 'openai',
         modelId: 'test-model-v1',
         apiKeySource: 'platform',
@@ -140,8 +166,15 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
 
     const capturedCalls: CapturedCall[] = [];
 
-    const modelFactory = () => ({
-      model: createNarrativeModel(capturedCalls),
+    const draftFactory = () => ({
+      model: createDraftModel(capturedCalls),
+      provider: 'openai' as const,
+      modelId: 'test-model-v1',
+      apiKeySource: 'platform' as const,
+    });
+
+    const copilotFactory = () => ({
+      model: createCopilotModel(capturedCalls),
       provider: 'openai' as const,
       modelId: 'test-model-v1',
       apiKeySource: 'platform' as const,
@@ -158,7 +191,7 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
         env,
         db,
         userId: 'usr_shared_01',
-        modelFactory,
+        modelFactory: mode === 'draft' ? draftFactory : copilotFactory,
       });
 
       expect(response.degraded).toBe(false);
@@ -171,7 +204,7 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
       env,
       db,
       userId: 'usr_shared_01',
-      modelFactory,
+      modelFactory: draftFactory,
     });
 
     const blockedCopilot = await runStructuredEvaluation({
@@ -181,7 +214,7 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
       env,
       db,
       userId: 'usr_shared_01',
-      modelFactory,
+      modelFactory: copilotFactory,
     });
 
     expect(blockedDraft.degradedReason).toBe('USER_DAILY_LIMIT');
@@ -221,7 +254,7 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
         model: new MockLanguageModelV4({
           provider: 'openai',
           modelId: 'test-model-v1',
-          doGenerate: async () => {
+          doStream: async () => {
             throw new Error(`Provider rejected ${platformKey}`);
           },
         }),
@@ -243,7 +276,7 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
         model: new MockLanguageModelV4({
           provider: 'openai',
           modelId: 'test-model-v1',
-          doGenerate: async () => {
+          doStream: async () => {
             throw new Error(`Provider rejected ${platformKey} and ${byokKey}`);
           },
         }),
@@ -273,52 +306,42 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
         model: new MockLanguageModelV4({
           provider: 'openai',
           modelId: 'test-model-v1',
-          doGenerate: async () => ({
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  panelRole: 'INTAKE_TRIAGE',
-                  verdict: 'CHALLENGED',
-                  summary: `Summary echoed ${platformKey} and ${byokKey}`,
-                  scores: {
-                    evidenceStrength: 40,
-                    marketSignal: 45,
-                    executionMoat: 35,
-                    survivalRisk: 60,
-                    composite: 40,
+          doStream: async () =>
+            streamTextPayload(
+              JSON.stringify({
+                panelRole: 'INTAKE_TRIAGE',
+                verdict: 'CHALLENGED',
+                summary: `Summary echoed ${platformKey} and ${byokKey}`,
+                scores: {
+                  evidenceStrength: 40,
+                  marketSignal: 45,
+                  executionMoat: 35,
+                  survivalRisk: 60,
+                  composite: 40,
+                },
+                killCriteria: [
+                  {
+                    code: `CODE_${platformKey}`,
+                    severity: 'HIGH',
+                    statement: `Statement echoed ${byokKey}`,
+                    status: 'OPEN',
                   },
-                  killCriteria: [
-                    {
-                      code: `CODE_${platformKey}`,
-                      severity: 'HIGH',
-                      statement: `Statement echoed ${byokKey}`,
-                      status: 'OPEN',
-                    },
-                  ],
-                  evidenceLedger: [
-                    {
-                      tier: 'UNSUPPORTED',
-                      claim: `Claim echoed ${platformKey} and ${byokKey}`,
-                      linkedExhibitIds: [],
-                    },
-                  ],
-                  nextExperiment: {
-                    title: `Experiment ${platformKey}`,
-                    hypothesis: `Hypothesis ${byokKey}`,
-                    successMetric: '3 verified replies.',
-                    falsificationThreshold: '0 replies after 20 notes.',
+                ],
+                evidenceLedger: [
+                  {
+                    tier: 'UNSUPPORTED',
+                    claim: `Claim echoed ${platformKey} and ${byokKey}`,
+                    linkedExhibitIds: [],
                   },
-                }),
-              },
-            ],
-            finishReason: { unified: 'stop', raw: 'stop' },
-            usage: {
-              inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
-              outputTokens: { total: 120, text: 120, reasoning: 0 },
-            },
-            warnings: [],
-          }),
+                ],
+                nextExperiment: {
+                  title: `Experiment ${platformKey}`,
+                  hypothesis: `Hypothesis ${byokKey}`,
+                  successMetric: '3 verified replies.',
+                  falsificationThreshold: '0 replies after 20 notes.',
+                },
+              }),
+            ),
         }),
         provider: 'openai',
         modelId: 'test-model-v1',
@@ -348,55 +371,44 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
       model: new MockLanguageModelV4({
         provider: 'openai',
         modelId: 'test-model-v1',
-        doGenerate: async (callOptions) => {
+        doStream: async (callOptions) => {
           capturedCalls.push(callOptions);
 
-          return {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  panelRole: 'INTAKE_TRIAGE',
-                  verdict: 'NEEDS_EVIDENCE',
-                  summary: 'Need verified exhibits.',
-                  scores: {
-                    evidenceStrength: 20,
-                    marketSignal: 30,
-                    executionMoat: 30,
-                    survivalRisk: 70,
-                    composite: 28,
-                  },
-                  killCriteria: [
-                    {
-                      code: 'NO_VERIFIED_SIGNAL',
-                      severity: 'CRITICAL',
-                      statement: 'Need verified pain signal.',
-                      status: 'OPEN',
-                    },
-                  ],
-                  evidenceLedger: [
-                    {
-                      tier: 'UNSUPPORTED',
-                      claim: 'Unverified claim.',
-                      linkedExhibitIds: [],
-                    },
-                  ],
-                  nextExperiment: {
-                    title: 'Verify first exhibit',
-                    hypothesis: 'Pain exists publicly.',
-                    successMetric: '1 verified source.',
-                    falsificationThreshold: '0 sources after 10 searches.',
-                  },
-                }),
+          return streamTextPayload(
+            JSON.stringify({
+              panelRole: 'INTAKE_TRIAGE',
+              verdict: 'NEEDS_EVIDENCE',
+              summary: 'Need verified exhibits.',
+              scores: {
+                evidenceStrength: 20,
+                marketSignal: 30,
+                executionMoat: 30,
+                survivalRisk: 70,
+                composite: 28,
               },
-            ],
-            finishReason: { unified: 'stop', raw: 'stop' },
-            usage: {
-              inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
-              outputTokens: { total: 120, text: 120, reasoning: 0 },
-            },
-            warnings: [],
-          };
+              killCriteria: [
+                {
+                  code: 'NO_VERIFIED_SIGNAL',
+                  severity: 'CRITICAL',
+                  statement: 'Need verified pain signal.',
+                  status: 'OPEN',
+                },
+              ],
+              evidenceLedger: [
+                {
+                  tier: 'UNSUPPORTED',
+                  claim: 'Unverified claim.',
+                  linkedExhibitIds: [],
+                },
+              ],
+              nextExperiment: {
+                title: 'Verify first exhibit',
+                hypothesis: 'Pain exists publicly.',
+                successMetric: '1 verified source.',
+                falsificationThreshold: '0 sources after 10 searches.',
+              },
+            }),
+          );
         },
       }),
       provider: 'openai' as const,

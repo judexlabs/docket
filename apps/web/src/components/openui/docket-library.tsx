@@ -49,6 +49,18 @@ function tierBadgeVariant(tier: string) {
   return 'accent' as const;
 }
 
+function readinessBadgeVariant(readiness: string) {
+  if (readiness === 'READY') {
+    return 'pass' as const;
+  }
+
+  if (readiness === 'NEEDS_EVIDENCE') {
+    return 'warn' as const;
+  }
+
+  return 'accent' as const;
+}
+
 const EvaluationReport = defineComponent({
   name: 'EvaluationReport',
   description: 'Root container for structured Docket evaluation output.',
@@ -306,6 +318,76 @@ const ExhibitReferenceCard = defineComponent({
   },
 });
 
+const DraftReadinessCard = defineComponent({
+  name: 'DraftReadinessCard',
+  description:
+    'Displays score-free draft readiness, missing signals, weak assumptions, and search queries.',
+  props: z.object({
+    readiness: z.string(),
+    summary: z.string(),
+    missingSignals: z.array(z.string()),
+    weakAssumptions: z.array(z.string()),
+    suggestedSearchQueries: z.array(z.string()),
+    modelId: z.string().nullable().optional(),
+    degradedReason: z.string().nullable().optional(),
+  }),
+  component: ({ props }) => (
+    <Card className="border-border bg-surface">
+      <CardHeader className="gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={readinessBadgeVariant(props.readiness)}>{props.readiness}</Badge>
+          {props.degradedReason ? (
+            <Badge variant="secondary" className="text-ink-muted">
+              Fallback: {props.degradedReason}
+            </Badge>
+          ) : null}
+        </div>
+        <CardDescription className="text-ink">{props.summary}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {props.missingSignals.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-xs font-semibold text-ink">Missing Signals</p>
+            <ul className="list-disc space-y-1 pl-4 text-sm text-ink-muted">
+              {props.missingSignals.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {props.weakAssumptions.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-xs font-semibold text-ink">Weak Assumptions</p>
+            <ul className="list-disc space-y-1 pl-4 text-sm text-ink-muted">
+              {props.weakAssumptions.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {props.suggestedSearchQueries.length > 0 ? (
+          <div className="flex flex-col gap-1.5">
+            <p className="text-xs font-semibold text-ink">Suggested Search Queries</p>
+            <div className="flex flex-wrap gap-1.5">
+              {props.suggestedSearchQueries.map((query) => (
+                <code
+                  key={query}
+                  className="rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-ink"
+                >
+                  {query}
+                </code>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {props.modelId ? (
+          <p className="font-mono text-xs text-ink-muted">Model: {props.modelId}</p>
+        ) : null}
+      </CardContent>
+    </Card>
+  ),
+});
+
 const NextExperimentCard = defineComponent({
   name: 'NextExperimentCard',
   description: 'Presents the next concrete falsification experiment with pass and kill thresholds.',
@@ -344,6 +426,7 @@ export const docketOpenUILibrary = createLibrary({
     KillCriteriaList,
     EvidenceLedgerTable,
     ExhibitReferenceCard,
+    DraftReadinessCard,
     NextExperimentCard,
   ],
 });

@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { compileDraftCritiqueToOpenUI } from '../../lib/draft-critique.ts';
 import { compileEvaluationToOpenUI } from '../../lib/openui-spec.ts';
 import { DocketOpenUIRenderer } from './docket-library.tsx';
 
@@ -156,6 +157,51 @@ describe('DocketOpenUIRenderer', () => {
     expect(container.textContent).toContain('VIABLE');
     expect(container.textContent).toContain('Seeded case evaluation summary.');
     expect(container.textContent).toContain('SEED_GATE');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('renders DraftReadinessCard cleanly without ScoreBreakdown', async () => {
+    const spec = compileDraftCritiqueToOpenUI({
+      critique: {
+        readiness: 'NEEDS_EVIDENCE',
+        summary: 'Problem framing is clear, but no verified primary signal is attached.',
+        missingSignals: ['Verified user complaint from an independent forum'],
+        weakAssumptions: ['Buyers will share redacted PDFs during initial outreach'],
+        suggestedSearchQueries: ['"freight broker" detention fee spreadsheet'],
+        nextExperiment: {
+          title: 'Locate 2 verified complaints',
+          hypothesis: 'Brokers complain publicly about detention billing errors.',
+          successMetric: '2 public threads with verbatim pain quotes.',
+          falsificationThreshold: 'Zero public threads found after 10 targeted searches.',
+        },
+      },
+      modelId: 'docket-heuristic-v1',
+      degradedReason: 'NO_API_KEY',
+    });
+
+    const container = document.createElement('div');
+
+    document.body.appendChild(container);
+
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<DocketOpenUIRenderer spec={spec} />);
+    });
+
+    const text = container.textContent ?? '';
+
+    expect(text).toContain('NEEDS_EVIDENCE');
+    expect(text).toContain('Fallback: NO_API_KEY');
+    expect(text).toContain('Problem framing is clear');
+    expect(text).toContain('Verified user complaint from an independent forum');
+    expect(text).toContain('Buyers will share redacted PDFs during initial outreach');
+    expect(text).toContain('"freight broker" detention fee spreadsheet');
+    expect(text).toContain('Next Falsification Experiment: Locate 2 verified complaints');
+    expect(text).not.toContain('Score Breakdown');
 
     await act(async () => {
       root.unmount();

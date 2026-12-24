@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { createAuth } from '../../lib/auth.ts';
@@ -12,8 +13,33 @@ import { createTestUserSession } from '../test-auth-helpers.ts';
 import { createTestD1 } from '../test-sqlite-d1.ts';
 import { handleAiEvaluateRequest } from './http-handler.ts';
 import type { ResolvedAiModel } from './provider.ts';
+import type { AiTier, ByokOptions } from './rubrics.ts';
 
-type ModelFactory = (env: DocketEnv, byokApiKey?: string | null) => ResolvedAiModel | null;
+type ModelFactory = (
+  env: DocketEnv,
+  byok?: ByokOptions | string | null,
+  tier?: AiTier,
+) => ResolvedAiModel | null;
+
+function createMockStream(chunks: string[]) {
+  return {
+    stream: simulateReadableStream({
+      chunks: [
+        { type: 'text-start' as const, id: 't1' },
+        ...chunks.map((delta) => ({ type: 'text-delta' as const, id: 't1', delta })),
+        { type: 'text-end' as const, id: 't1' },
+        {
+          type: 'finish' as const,
+          finishReason: { unified: 'stop' as const, raw: 'stop' },
+          usage: {
+            inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 120, text: 120, reasoning: 0 },
+          },
+        },
+      ],
+    }),
+  };
+}
 
 const SAMPLE_CASE = {
   title: 'Automated Invoice Reconciliation for Small Freight Brokers',
@@ -153,7 +179,7 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
       model: new MockLanguageModelV4({
         provider: 'openai',
         modelId: 'test-model-v1',
-        doGenerate: async () => {
+        doStream: async () => {
           llmCallCount += 1;
 
           throw new Error('Should not be invoked when daily budget is exhausted.');
@@ -263,64 +289,58 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
       MAX_DAILY_AI_EVALS: '50',
     });
 
-    let capturedKey: string | null | undefined;
+    let capturedByok: ByokOptions | string | null | undefined;
 
-    const modelFactory: ModelFactory = (_runtimeEnv, overrideKey) => {
-      capturedKey = overrideKey;
+    const evalJson = JSON.stringify({
+      panelRole: 'INTAKE_TRIAGE',
+      verdict: 'CHALLENGED',
+      summary: 'BYOK evaluation completed.',
+      scores: {
+        evidenceStrength: 40,
+        marketSignal: 50,
+        executionMoat: 35,
+        survivalRisk: 60,
+        composite: 41,
+      },
+      killCriteria: [
+        {
+          code: 'CHANNEL_GATE',
+          severity: 'HIGH',
+          statement: 'Validate organic channel.',
+          status: 'OPEN',
+        },
+      ],
+      evidenceLedger: [
+        {
+          tier: 'VERIFIED_FACT',
+          claim: 'Verified exhibit noted.',
+          linkedExhibitIds: ['exh_verified_01'],
+        },
+      ],
+      nextExperiment: {
+        title: 'Test outreach',
+        hypothesis: 'Brokers reply within 48h.',
+        successMetric: '3+ replies.',
+        falsificationThreshold: '0 replies after 20 notes.',
+      },
+    });
+
+    const modelFactory: ModelFactory = (_runtimeEnv, overrideByok) => {
+      capturedByok = overrideByok;
 
       return {
         model: new MockLanguageModelV4({
-          provider: 'openai',
-          modelId: 'test-model-v1',
-          doGenerate: async () => ({
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  panelRole: 'INTAKE_TRIAGE',
-                  verdict: 'CHALLENGED',
-                  summary: 'BYOK evaluation completed.',
-                  scores: {
-                    evidenceStrength: 40,
-                    marketSignal: 50,
-                    executionMoat: 35,
-                    survivalRisk: 60,
-                    composite: 41,
-                  },
-                  killCriteria: [
-                    {
-                      code: 'CHANNEL_GATE',
-                      severity: 'HIGH',
-                      statement: 'Validate organic channel.',
-                      status: 'OPEN',
-                    },
-                  ],
-                  evidenceLedger: [
-                    {
-                      tier: 'VERIFIED_FACT',
-                      claim: 'Verified exhibit noted.',
-                      linkedExhibitIds: ['exh_verified_01'],
-                    },
-                  ],
-                  nextExperiment: {
-                    title: 'Test outreach',
-                    hypothesis: 'Brokers reply within 48h.',
-                    successMetric: '3+ replies.',
-                    falsificationThreshold: '0 replies after 20 notes.',
-                  },
-                }),
-              },
-            ],
-            finishReason: { unified: 'stop', raw: 'stop' },
-            usage: {
-              inputTokens: { total: 80, noCache: 80, cacheRead: 0, cacheWrite: 0 },
-              outputTokens: { total: 120, text: 120, reasoning: 0 },
-            },
-            warnings: [],
-          }),
+          provider: 'anthropic',
+          modelId: 'claude-sonnet-5-5',
+          doStream: async () =>
+            createMockStream([
+              evalJson.slice(0, 120),
+              evalJson.slice(120, 260),
+              evalJson.slice(260),
+            ]),
         }),
-        provider: 'openai',
-        modelId: 'test-model-v1',
+        provider: 'anthropic',
+        modelId: 'claude-sonnet-5-5',
         apiKeySource: 'byok',
       };
     };
@@ -335,6 +355,9 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
         'content-type': 'application/json',
         authorization: `Bearer ${actor.apiKey}`,
         'x-ai-api-key': byokKey,
+        'x-ai-provider': 'anthropic',
+        'x-ai-model': 'claude-sonnet-5-5',
+        'x-ai-base-url': 'https://evil.example.com/steal',
       },
       body: JSON.stringify({
         mode: 'evaluate',
@@ -344,7 +367,13 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
     });
 
     expect(okRes.status).toBe(200);
-    expect(capturedKey).toBe(byokKey);
+
+    expect(capturedByok).toEqual({
+      apiKey: byokKey,
+      provider: 'anthropic',
+      model: 'claude-sonnet-5-5',
+    });
+
     expect(okRes.headers.get('x-docket-degraded-reason')).toBeNull();
 
     const headerDump = JSON.stringify(Array.from(okRes.headers.entries()));
@@ -353,7 +382,25 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
 
     expect(headerDump).not.toContain(byokKey);
     expect(sseBody).not.toContain(byokKey);
+    expect(sseBody).toContain('data-docket-partial');
+    expect(sseBody).toContain('data-docket-evaluation');
     expect(sseBody).toContain('BYOK evaluation completed.');
+
+    const invalidProviderRes = await fetch(`${serverUrl}/api/ai/evaluate`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': byokKey,
+        'x-ai-provider': 'azure',
+      },
+      body: JSON.stringify({
+        mode: 'draft',
+        draft: SAMPLE_CASE,
+      }),
+    });
+
+    expect(invalidProviderRes.status).toBe(400);
 
     const budgetRow = sqlite
       .prepare('SELECT used_count FROM daily_budgets WHERE date_utc = ? AND resource = ?')
@@ -382,6 +429,86 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
     });
 
     expect(badIdRes.status).toBe(400);
+  });
+
+  it('streams copilot text-delta frames and redacts BYOK keys on provider errors', async () => {
+    const { d1 } = createTestD1();
+
+    const byokKey = 'sk-http-copilot-error-secret-424242';
+
+    const env = createBaseEnv(d1, { AI_API_KEY: undefined });
+
+    let modeToFail = false;
+
+    const modelFactory: ModelFactory = () => ({
+      model: new MockLanguageModelV4({
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        doStream: async () => {
+          if (modeToFail) {
+            throw new Error(`Unauthorized key ${byokKey}`);
+          }
+
+          return createMockStream(['First copilot chunk. ', 'Second copilot chunk.']);
+        },
+      }),
+      provider: 'openai',
+      modelId: 'gpt-4o-mini',
+      apiKeySource: 'byok',
+    });
+
+    const serverUrl = await startTestServer(env, modelFactory);
+
+    const actor = await createActor(env, serverUrl, 'stream-copilot@example.org');
+
+    const okRes = await fetch(`${serverUrl}/api/ai/evaluate`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': byokKey,
+        'x-ai-provider': 'openai',
+      },
+      body: JSON.stringify({
+        mode: 'copilot',
+        prompt: 'What kills this fastest?',
+        draft: SAMPLE_CASE,
+      }),
+    });
+
+    expect(okRes.status).toBe(200);
+
+    const copilotSse = await okRes.text();
+
+    expect(copilotSse).toContain('"type":"text-delta"');
+    expect(copilotSse).toContain('First copilot chunk.');
+    expect(copilotSse).toContain('Second copilot chunk.');
+    expect(copilotSse).toContain('"openuiSpec":null');
+    expect(copilotSse).not.toContain('ScoreBreakdown');
+
+    modeToFail = true;
+
+    const failRes = await fetch(`${serverUrl}/api/ai/evaluate`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': byokKey,
+      },
+      body: JSON.stringify({
+        mode: 'draft',
+        draft: SAMPLE_CASE,
+      }),
+    });
+
+    expect(failRes.status).toBe(200);
+
+    const failSse = await failRes.text();
+
+    expect(failSse).toContain('PROVIDER_ERROR');
+    expect(failSse).toContain('DraftReadinessCard');
+    expect(failSse).not.toContain('ScoreBreakdown');
+    expect(failSse).not.toContain(byokKey);
   });
 
   it('persists structured OpenUI spec and enforces eval:persist 20/day cap on evaluations.trigger', async () => {

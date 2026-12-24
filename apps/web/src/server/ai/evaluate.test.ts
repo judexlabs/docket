@@ -5,17 +5,20 @@ import {
   KillCriterionSchema,
 } from '@judexlabs/docket-protocol';
 import { createParser } from '@openuidev/react-lang';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vite-plus/test';
 import { docketOpenUILibrary } from '../../components/openui/docket-library.tsx';
 import { createDb } from '../../db/index.ts';
+import { compileEvaluationToOpenUI } from '../../lib/openui-spec.ts';
 import { getUtcDateKey } from '../budgets.ts';
 import type { DocketEnv } from '../env.ts';
 import { createTestD1 } from '../test-sqlite-d1.ts';
-import { compileEvaluationToOpenUI, runStructuredEvaluation } from './evaluate.ts';
-import { createAiLanguageModel } from './provider.ts';
+import { runStructuredEvaluation, streamStructuredEvaluation } from './evaluate.ts';
+import { type AiProviderName, createAiLanguageModel } from './provider.ts';
+import type { AiTier, ByokOptions } from './rubrics.ts';
 
-type CapturedCall = Parameters<MockLanguageModelV4['doGenerate']>[0];
+type CapturedCall = Parameters<MockLanguageModelV4['doStream']>[0];
 
 const SAMPLE_CASE = {
   id: 'case_test_01',
@@ -67,74 +70,109 @@ function createBaseEnv(d1: DocketEnv['DB'], overrides: Partial<DocketEnv> = {}) 
   } satisfies DocketEnv;
 }
 
-function createFakeEvalModel(opts: { capturedCalls: CapturedCall[]; textResponse?: string }) {
+function splitChunks(text: string, size = 40) {
+  const parts: string[] = [];
+
+  for (let i = 0; i < text.length; i += size) {
+    parts.push(text.slice(i, i + size));
+  }
+
+  return parts;
+}
+
+function createTextStreamModel(opts: {
+  capturedCalls: CapturedCall[];
+  chunks: string[];
+  provider?: AiProviderName;
+  modelId?: string;
+  trailingError?: unknown;
+}) {
   return new MockLanguageModelV4({
-    provider: 'openai',
-    modelId: 'test-model-v1',
-    doGenerate: async (callOptions) => {
+    provider: opts.provider ?? 'openai',
+    modelId: opts.modelId ?? 'test-model-v1',
+    doStream: async (callOptions) => {
       opts.capturedCalls.push(callOptions);
 
-      const payload =
-        opts.textResponse ??
-        JSON.stringify({
-          panelRole: 'INTAKE_TRIAGE',
-          verdict: 'CHALLENGED',
-          summary: 'Grounded review confirms manual billing pain, yet distribution is unproven.',
-          scores: {
-            evidenceStrength: 42,
-            marketSignal: 55,
-            executionMoat: 38,
-            survivalRisk: 64,
-            composite: 43,
-          },
-          killCriteria: [
-            {
-              code: 'TMS_INTEGRATION_GATE',
-              severity: 'CRITICAL',
-              statement: 'Fails if brokers refuse manual CSV export before TMS integration.',
-              status: 'OPEN',
-            },
-          ],
-          evidenceLedger: [
-            {
-              tier: 'VERIFIED_FACT',
-              claim: 'Detention fee complaint is verified.',
-              linkedExhibitIds: ['exh_verified_01'],
-            },
-            {
-              tier: 'VERIFIED_FACT',
-              claim: 'Pricing claim relies only on a pending exhibit.',
-              linkedExhibitIds: ['exh_pending_01'],
-            },
-            {
-              tier: 'VERIFIED_FACT',
-              claim: 'Hallucinated reference must downgrade to unsupported.',
-              linkedExhibitIds: ['hallucinated_exhibit_99'],
-            },
-            {
-              tier: 'INFERENCE',
-              claim: 'Inferred workflow pain tied to valid and hallucinated IDs.',
-              linkedExhibitIds: ['exh_verified_01', 'hallucinated_exhibit_99'],
-            },
-          ],
-          nextExperiment: {
-            title: 'Run 10 manual PDF reconciliations',
-            hypothesis: 'Brokers will email 5 real carrier invoices within 48 hours.',
-            successMetric: '3+ brokers share real PDFs and identify >= $200 billing drift.',
-            falsificationThreshold: 'Fewer than 2 brokers share redacted invoices after 20 DMs.',
-          },
-        });
+      const streamParts = [
+        { type: 'text-start' as const, id: 't1' },
+        ...opts.chunks.map((delta) => ({ type: 'text-delta' as const, id: 't1', delta })),
+        ...(opts.trailingError !== undefined
+          ? [{ type: 'error' as const, error: opts.trailingError }]
+          : [
+              { type: 'text-end' as const, id: 't1' },
+              {
+                type: 'finish' as const,
+                finishReason: { unified: 'stop' as const, raw: 'stop' },
+                usage: {
+                  inputTokens: { total: 120, noCache: 120, cacheRead: 0, cacheWrite: 0 },
+                  outputTokens: { total: 240, text: 240, reasoning: 0 },
+                },
+              },
+            ]),
+      ];
 
       return {
-        content: [{ type: 'text', text: payload }],
-        finishReason: { unified: 'stop', raw: 'stop' },
-        usage: {
-          inputTokens: { total: 120, noCache: 120, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 240, text: 240, reasoning: 0 },
-        },
-        warnings: [],
+        stream: simulateReadableStream({ chunks: streamParts }),
       };
     },
+  });
+}
+
+function createFakeEvalModel(opts: { capturedCalls: CapturedCall[]; textResponse?: string }) {
+  const payload =
+    opts.textResponse ??
+    JSON.stringify({
+      panelRole: 'INTAKE_TRIAGE',
+      verdict: 'CHALLENGED',
+      summary: 'Grounded review confirms manual billing pain, yet distribution is unproven.',
+      scores: {
+        evidenceStrength: 42,
+        marketSignal: 55,
+        executionMoat: 38,
+        survivalRisk: 64,
+        composite: 43,
+      },
+      killCriteria: [
+        {
+          code: 'TMS_INTEGRATION_GATE',
+          severity: 'CRITICAL',
+          statement: 'Fails if brokers refuse manual CSV export before TMS integration.',
+          status: 'OPEN',
+        },
+      ],
+      evidenceLedger: [
+        {
+          tier: 'VERIFIED_FACT',
+          claim: 'Detention fee complaint is verified.',
+          linkedExhibitIds: ['exh_verified_01'],
+        },
+        {
+          tier: 'VERIFIED_FACT',
+          claim: 'Pricing claim relies only on a pending exhibit.',
+          linkedExhibitIds: ['exh_pending_01'],
+        },
+        {
+          tier: 'VERIFIED_FACT',
+          claim: 'Hallucinated reference must downgrade to unsupported.',
+          linkedExhibitIds: ['hallucinated_exhibit_99'],
+        },
+        {
+          tier: 'INFERENCE',
+          claim: 'Inferred workflow pain tied to valid and hallucinated IDs.',
+          linkedExhibitIds: ['exh_verified_01', 'hallucinated_exhibit_99'],
+        },
+      ],
+      nextExperiment: {
+        title: 'Run 10 manual PDF reconciliations',
+        hypothesis: 'Brokers will email 5 real carrier invoices within 48 hours.',
+        successMetric: '3+ brokers share real PDFs and identify >= $200 billing drift.',
+        falsificationThreshold: 'Fewer than 2 brokers share redacted invoices after 20 DMs.',
+      },
+    });
+
+  return createTextStreamModel({
+    capturedCalls: opts.capturedCalls,
+    chunks: splitChunks(payload, 90),
   });
 }
 
@@ -165,16 +203,17 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
     expect(result.degraded).toBe(true);
     expect(result.degradedReason).toBe('NO_API_KEY');
     expect(result.apiKeySource).toBe('none');
+    expect(result.evaluation).not.toBeNull();
     expect(EvaluationOutputSchema.parse(result.evaluation)).toBeTruthy();
-    expect(result.evaluation.killCriteria.length).toBeGreaterThanOrEqual(1);
+    expect(result.evaluation!.killCriteria.length).toBeGreaterThanOrEqual(1);
 
-    for (const criterion of result.evaluation.killCriteria) {
+    for (const criterion of result.evaluation!.killCriteria) {
       expect(() => KillCriterionSchema.parse(criterion)).not.toThrow();
     }
 
-    expect(result.evaluation.evidenceLedger.length).toBeGreaterThanOrEqual(1);
+    expect(result.evaluation!.evidenceLedger.length).toBeGreaterThanOrEqual(1);
 
-    for (const entry of result.evaluation.evidenceLedger) {
+    for (const entry of result.evaluation!.evidenceLedger) {
       expect(() => EvidenceLedgerEntrySchema.parse(entry)).not.toThrow();
 
       for (const exhibitId of entry.linkedExhibitIds) {
@@ -182,10 +221,10 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
       }
     }
 
-    expect(result.evaluation.scores.composite).toBeLessThan(85);
-    expect(result.evaluation.summary).toContain('Automated Invoice Reconciliation');
+    expect(result.evaluation!.scores.composite).toBeLessThan(85);
+    expect(result.evaluation!.summary).toContain('Automated Invoice Reconciliation');
 
-    expect(result.openuiSpec.blocks.map((block) => block.type)).toEqual(
+    expect(result.openuiSpec?.blocks.map((block) => block.type)).toEqual(
       expect.arrayContaining([
         'VerdictBanner',
         'ScoreBreakdown',
@@ -245,7 +284,7 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
     expect(JSON.stringify(result)).not.toContain(byokKey);
 
     const [verifiedEntry, pendingEntry, hallucinatedEntry, inferenceEntry] =
-      result.evaluation.evidenceLedger;
+      result.evaluation!.evidenceLedger;
 
     expect(verifiedEntry?.tier).toBe('VERIFIED_FACT');
     expect(verifiedEntry?.linkedExhibitIds).toEqual(['exh_verified_01']);
@@ -342,7 +381,7 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
     expect(promptText).toContain('[ESCAPED_DOCKET_BOUNDARY]');
     expect(promptText).toMatch(/id=<<<DOCKET_UNTRUSTED_[0-9a-f]{16}>>>/);
 
-    const exhibitBlock = result.openuiSpec.blocks.find(
+    const exhibitBlock = result.openuiSpec?.blocks.find(
       (block) => block.type === 'ExhibitReferenceCard',
     );
 
@@ -353,7 +392,7 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
 
     const parser = createParser(docketOpenUILibrary.toJSONSchema(), docketOpenUILibrary.root);
 
-    const parsed = parser.parse(result.openuiSpec.openuiLang);
+    const parsed = parser.parse(result.openuiSpec!.openuiLang);
 
     expect(parsed.meta.errors).toEqual([]);
     expect(parsed.meta.unresolved).toEqual([]);
@@ -417,5 +456,239 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
     expect(resolved?.provider).toBe('openai-compatible');
     expect(resolved?.modelId).toBe('custom-review-model');
     expect(resolved?.apiKeySource).toBe('platform');
+  });
+
+  it('streams draft mode as DraftReadinessCard without ScoreBreakdown and falls back cleanly', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const env = createBaseEnv(d1, { AI_API_KEY: undefined });
+
+    const fallbackResult = await streamStructuredEvaluation({
+      mode: 'draft',
+      panelRole: 'INTAKE_TRIAGE',
+      caseData: SAMPLE_CASE,
+      exhibits: [SAMPLE_EXHIBITS[1]!],
+      env,
+      db,
+    });
+
+    expect(fallbackResult.degraded).toBe(true);
+    expect(fallbackResult.evaluation).toBeNull();
+    expect(fallbackResult.draftCritique?.readiness).toBe('NEEDS_EVIDENCE');
+
+    expect(fallbackResult.openuiSpec?.blocks.map((block) => block.type)).toEqual([
+      'DraftReadinessCard',
+      'NextExperimentCard',
+    ]);
+
+    const capturedCalls: CapturedCall[] = [];
+
+    const partials: unknown[] = [];
+
+    const seenTiers: Array<AiTier | undefined> = [];
+
+    const draftPayload = JSON.stringify({
+      readiness: 'NEEDS_EVIDENCE',
+      missingSignals: ['Independent broker invoice sample', 'Verified detention fee logs'],
+      weakAssumptions: ['Brokers will email carrier PDFs before TMS integration'],
+      suggestedSearchQueries: ['"freight broker" detention fee reconciliation manual spreadsheet'],
+      summary: 'Scope is clear, but no verified primary signal backs willingness to switch.',
+      nextExperiment: {
+        title: 'Audit 5 redacted carrier invoices',
+        hypothesis: 'Brokers share PDFs when offered free drift auditing.',
+        successMetric: '3+ brokers send redacted PDFs.',
+        falsificationThreshold: 'Zero brokers share files after 15 outreach messages.',
+      },
+    });
+
+    const liveResult = await streamStructuredEvaluation(
+      {
+        mode: 'draft',
+        panelRole: 'MOAT_RED_TEAM',
+        caseData: SAMPLE_CASE,
+        exhibits: SAMPLE_EXHIBITS,
+        env: createBaseEnv(d1, { AI_API_KEY: 'platform-key' }),
+        db,
+        byokApiKey: 'sk-draft-byok',
+        byokProvider: 'anthropic',
+        modelFactory: (_env, byok, tier) => {
+          seenTiers.push(tier);
+
+          const opts = typeof byok === 'object' && byok ? (byok as ByokOptions) : undefined;
+
+          expect(opts?.provider).toBe('anthropic');
+
+          return {
+            model: createTextStreamModel({
+              capturedCalls,
+              chunks: splitChunks(draftPayload, 60),
+              provider: 'anthropic',
+              modelId: 'claude-haiku-5-5',
+            }),
+            provider: 'anthropic',
+            modelId: 'claude-haiku-5-5',
+            apiKeySource: 'byok',
+          };
+        },
+      },
+      {
+        onPartial: (partial) => partials.push(partial),
+      },
+    );
+
+    expect(seenTiers).toEqual(['fast']);
+    expect(partials.length).toBeGreaterThanOrEqual(1);
+    expect(liveResult.degraded).toBe(false);
+    expect(liveResult.evaluation).toBeNull();
+    expect(liveResult.draftCritique?.readiness).toBe('NEEDS_EVIDENCE');
+
+    expect(liveResult.openuiSpec?.blocks.map((block) => block.type)).toEqual([
+      'DraftReadinessCard',
+      'NextExperimentCard',
+    ]);
+
+    expect(capturedCalls[0]?.temperature).toBeUndefined();
+
+    const parser = createParser(docketOpenUILibrary.toJSONSchema(), docketOpenUILibrary.root);
+
+    const parsed = parser.parse(liveResult.openuiSpec!.openuiLang);
+
+    expect(parsed.meta.errors).toEqual([]);
+    expect(parsed.meta.unresolved).toEqual([]);
+  });
+
+  it('streams copilot text deltas, omits ScoreBreakdown, and redacts secrets split across chunks', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const secret = 'sk-split-secret-token-778899';
+
+    const capturedCalls: CapturedCall[] = [];
+
+    const streamedDeltas: string[] = [];
+
+    const result = await streamStructuredEvaluation(
+      {
+        mode: 'copilot',
+        panelRole: 'DISTRIBUTION_RED_TEAM',
+        caseData: SAMPLE_CASE,
+        exhibits: SAMPLE_EXHIBITS,
+        challenges: SAMPLE_CHALLENGES,
+        latestEvaluationSummary: 'Prior triage flagged missing TMS marketplace access.',
+        prompt: 'What organic wedge falsifies distribution risk fastest?',
+        env: createBaseEnv(d1, { AI_API_KEY: 'platform-unused' }),
+        db,
+        byokApiKey: secret,
+        modelFactory: () => ({
+          model: createTextStreamModel({
+            capturedCalls,
+            chunks: ['Test cold DMs first. ', 'Leak check: sk-split-sec', 'ret-token-778899 end.'],
+          }),
+          provider: 'openai',
+          modelId: 'test-model-v1',
+          apiKeySource: 'byok',
+        }),
+      },
+      {
+        onTextDelta: (delta) => streamedDeltas.push(delta),
+      },
+    );
+
+    expect(result.degraded).toBe(false);
+    expect(result.evaluation).toBeNull();
+    expect(result.openuiSpec).toBeNull();
+    expect(streamedDeltas.length).toBeGreaterThanOrEqual(2);
+
+    const joined = streamedDeltas.join('');
+
+    expect(joined).toContain('Test cold DMs first.');
+    expect(joined).toContain('[REDACTED_KEY]');
+    expect(joined).not.toContain(secret);
+    expect(result.assistantText).toBe(joined);
+
+    expect(JSON.stringify(capturedCalls[0]?.prompt ?? [])).toContain(
+      'Prior triage flagged missing TMS marketplace access.',
+    );
+
+    expect(capturedCalls[0]?.temperature).toBeUndefined();
+  });
+
+  it('streams evaluate partialOutputStream updates, uses panel rubric, and falls back on in-stream errors', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const capturedCalls: CapturedCall[] = [];
+
+    const partials: unknown[] = [];
+
+    const seenTiers: Array<AiTier | undefined> = [];
+
+    const evalResult = await streamStructuredEvaluation(
+      {
+        mode: 'evaluate',
+        panelRole: 'MONETIZATION_RED_TEAM',
+        caseData: SAMPLE_CASE,
+        exhibits: SAMPLE_EXHIBITS,
+        challenges: SAMPLE_CHALLENGES,
+        env: createBaseEnv(d1, { AI_API_KEY: 'platform-key' }),
+        db,
+        byokApiKey: 'sk-eval-byok',
+        modelFactory: (_env, _byok, tier) => {
+          seenTiers.push(tier);
+
+          return {
+            model: createFakeEvalModel({ capturedCalls }),
+            provider: 'openai',
+            modelId: 'test-model-v1',
+            apiKeySource: 'byok',
+          };
+        },
+      },
+      {
+        onPartial: (partial) => partials.push(partial),
+      },
+    );
+
+    expect(seenTiers).toEqual(['panel']);
+    expect(partials.length).toBeGreaterThanOrEqual(1);
+    expect(evalResult.degraded).toBe(false);
+    expect(evalResult.evaluation?.evidenceLedger[0]?.tier).toBe('VERIFIED_FACT');
+    expect(evalResult.evaluation?.evidenceLedger[2]?.tier).toBe('UNSUPPORTED');
+    expect(capturedCalls[0]?.temperature).toBeUndefined();
+    expect(JSON.stringify(capturedCalls[0]?.prompt ?? [])).toContain('MONETIZATION_RED_TEAM');
+
+    const warnings: string[] = [];
+
+    const secret = 'sk-stream-error-secret-5566';
+
+    const errorResult = await streamStructuredEvaluation({
+      mode: 'evaluate',
+      panelRole: 'MOAT_RED_TEAM',
+      caseData: SAMPLE_CASE,
+      exhibits: SAMPLE_EXHIBITS,
+      env: createBaseEnv(d1, { AI_API_KEY: 'platform-key' }),
+      db,
+      byokApiKey: secret,
+      onWarning: (msg) => warnings.push(msg),
+      modelFactory: () => ({
+        model: createTextStreamModel({
+          capturedCalls: [],
+          chunks: ['{"panelRole":'],
+          trailingError: new Error(`Upstream failed with ${secret}`),
+        }),
+        provider: 'openai',
+        modelId: 'test-model-v1',
+        apiKeySource: 'byok',
+      }),
+    });
+
+    expect(errorResult.degraded).toBe(true);
+    expect(errorResult.degradedReason).toBe('PROVIDER_ERROR');
+    expect(warnings[0]).toContain('[REDACTED_KEY]');
+    expect(warnings[0]).not.toContain(secret);
   });
 });

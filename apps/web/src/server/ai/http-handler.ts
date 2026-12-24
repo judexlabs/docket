@@ -7,21 +7,23 @@ import {
   SignalTypeSchema,
   VerificationStatusSchema,
 } from '@judexlabs/docket-protocol';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { createUIMessageStream, createUIMessageStreamResponse } from 'ai';
 import { z } from 'zod';
 import { createDb } from '../../db/index.ts';
-import { cases, challenges, exhibits } from '../../db/schema.ts';
+import { cases, challenges, evaluations, exhibits } from '../../db/schema.ts';
 import { resolveAuthActorDetailed } from '../auth-context.ts';
 import type { DocketEnv } from '../env.ts';
 import { assertCaseReadable } from '../orpc/case-visibility.ts';
-import { runStructuredEvaluation } from './evaluate.ts';
+import { streamStructuredEvaluation } from './evaluate.ts';
 import type {
   HeuristicCaseInput,
   HeuristicChallengeInput,
   HeuristicExhibitInput,
 } from './heuristic.ts';
+import { prepareAiExecution } from './preflight.ts';
 import type { ResolvedAiModel } from './provider.ts';
+import type { AiTier, ByokOptions } from './rubrics.ts';
 
 const MAX_BODY_BYTES = 32 * 1024;
 
@@ -141,7 +143,11 @@ export async function handleAiEvaluateRequest(
   env: DocketEnv,
   ctx?: ExecutionContext,
   opts?: {
-    modelFactory?: (env: DocketEnv, byokApiKey?: string | null) => ResolvedAiModel | null;
+    modelFactory?: (
+      env: DocketEnv,
+      byok?: ByokOptions | string | null,
+      tier?: AiTier,
+    ) => ResolvedAiModel | null;
   },
 ) {
   if (request.method !== 'POST') {
@@ -214,6 +220,8 @@ export async function handleAiEvaluateRequest(
 
   let caseChallenges: HeuristicChallengeInput[] = [];
 
+  let latestEvaluationSummary: string | undefined;
+
   if (input.caseId) {
     try {
       await assertCaseReadable(db, input.caseId, actor);
@@ -279,6 +287,17 @@ export async function handleAiEvaluateRequest(
       rationale: challenge.rationale,
       status: ChallengeStatusSchema.parse(challenge.status),
     }));
+
+    if (input.mode === 'copilot') {
+      const [latestEval] = await db
+        .select({ summary: evaluations.summary })
+        .from(evaluations)
+        .where(eq(evaluations.caseId, input.caseId))
+        .orderBy(desc(evaluations.createdAt))
+        .limit(1);
+
+      latestEvaluationSummary = latestEval?.summary;
+    }
   } else if (input.draft) {
     caseData = {
       title: input.draft.title,
@@ -295,25 +314,71 @@ export async function handleAiEvaluateRequest(
 
   const byokApiKey = request.headers.get('x-ai-api-key');
 
-  const result = await runStructuredEvaluation({
+  const byokProvider = request.headers.get('x-ai-provider');
+
+  const byokModel = request.headers.get('x-ai-model');
+
+  const prepared = await prepareAiExecution({
     mode: input.mode,
     panelRole: input.panelRole,
-    caseData,
-    exhibits: caseExhibits,
-    challenges: caseChallenges,
-    prompt: input.prompt,
     env,
     db,
     userId: actor.user.id,
     byokApiKey,
+    byokProvider,
+    byokModel,
     modelFactory: opts?.modelFactory,
   });
 
+  if (prepared.kind === 'fallback' && prepared.degradedReason === 'INVALID_BYOK') {
+    return Response.json({ message: 'Invalid BYOK provider or model header.' }, { status: 400 });
+  }
+
   const stream = createUIMessageStream({
-    execute: ({ writer }) => {
+    execute: async ({ writer }) => {
       const textId = 'docket-ai-text';
 
+      let textStarted = false;
+
       writer.write({ type: 'start' });
+
+      const result = await streamStructuredEvaluation(
+        {
+          mode: input.mode,
+          panelRole: input.panelRole,
+          caseData,
+          exhibits: caseExhibits,
+          challenges: caseChallenges,
+          latestEvaluationSummary,
+          prompt: input.prompt,
+          env,
+          db,
+          userId: actor.user.id,
+          byokApiKey,
+          byokProvider,
+          byokModel,
+          prepared,
+          modelFactory: opts?.modelFactory,
+        },
+        {
+          onPartial: (partial) => {
+            writer.write({
+              type: 'data-docket-partial',
+              id: 'partial-1',
+              data: { mode: input.mode, partial },
+            });
+          },
+          onTextDelta: (delta) => {
+            if (!textStarted) {
+              writer.write({ type: 'text-start', id: textId });
+
+              textStarted = true;
+            }
+
+            writer.write({ type: 'text-delta', id: textId, delta });
+          },
+        },
+      );
 
       writer.write({
         type: 'data-docket-evaluation',
@@ -325,15 +390,18 @@ export async function handleAiEvaluateRequest(
           degradedReason: result.degradedReason,
           apiKeySource: result.apiKeySource,
           evaluation: result.evaluation,
+          draftCritique: result.draftCritique ?? null,
           nextExperiment: result.nextExperiment,
           openuiSpec: result.openuiSpec,
         },
       });
 
-      writer.write({ type: 'text-start', id: textId });
+      if (!textStarted) {
+        writer.write({ type: 'text-start', id: textId });
 
-      for (const delta of chunkText(result.assistantText)) {
-        writer.write({ type: 'text-delta', id: textId, delta });
+        for (const delta of chunkText(result.assistantText)) {
+          writer.write({ type: 'text-delta', id: textId, delta });
+        }
       }
 
       writer.write({ type: 'text-end', id: textId });
@@ -344,11 +412,12 @@ export async function handleAiEvaluateRequest(
 
   const headers: Record<string, string> = {
     'cache-control': 'no-store',
-    'x-docket-model-id': result.modelId,
+    'x-docket-model-id':
+      prepared.kind === 'model' ? prepared.resolvedModel.modelId : 'docket-heuristic-v1',
   };
 
-  if (result.degradedReason) {
-    headers['x-docket-degraded-reason'] = result.degradedReason;
+  if (prepared.kind === 'fallback') {
+    headers['x-docket-degraded-reason'] = prepared.degradedReason;
   }
 
   return createUIMessageStreamResponse({

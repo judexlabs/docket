@@ -8,7 +8,7 @@ import {
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { parseAiStreamResponse } from '../lib/ai-stream.ts';
+import { consumeAiStreamResponse, parseAiStreamResponse } from '../lib/ai-stream.ts';
 import { CaseCard } from './cases/case-card.tsx';
 import { ChallengeList } from './cases/challenge-list.tsx';
 import { ExhibitList } from './cases/exhibit-list.tsx';
@@ -401,5 +401,51 @@ describe('parseAiStreamResponse', () => {
     expect(parsed.evaluation?.modelId).toBe('docket-heuristic-v1');
     expect(parsed.evaluation?.degradedReason).toBe('NO_API_KEY');
     expect(parsed.evaluation?.openuiSpec?.version).toBe('1.0.0');
+  });
+
+  it('consumes SSE incrementally across split UTF-8 and partial line boundaries', async () => {
+    const encoder = new TextEncoder();
+
+    const frame1 = `data: ${JSON.stringify({ type: 'data-docket-partial', id: 'p1', data: { mode: 'draft', partial: { readiness: 'NEEDS_EVIDENCE' } } })}\n\n`;
+
+    const frame2 = `data: ${JSON.stringify({ type: 'text-delta', id: 't1', delta: '你好 ' })}\n\n`;
+
+    const frame3 = `data: ${JSON.stringify({ type: 'text-delta', id: 't1', delta: 'world' })}\n\n`;
+
+    const rawBytes = encoder.encode(`${frame1}${frame2}${frame3}`);
+
+    const splitA = Math.floor(frame1.length / 2);
+
+    const splitB = encoder.encode(frame1).length + 45;
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(rawBytes.slice(0, splitA));
+
+        controller.enqueue(rawBytes.slice(splitA, splitB));
+
+        controller.enqueue(rawBytes.slice(splitB));
+
+        controller.close();
+      },
+    });
+
+    const response = new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+
+    const partials: unknown[] = [];
+
+    const deltas: string[] = [];
+
+    const parsed = await consumeAiStreamResponse(response, {
+      onPartial: (partial) => partials.push(partial),
+      onTextDelta: (delta) => deltas.push(delta),
+    });
+
+    expect(partials).toEqual([{ readiness: 'NEEDS_EVIDENCE' }]);
+    expect(deltas).toEqual(['你好 ', 'world']);
+    expect(parsed.assistantText).toBe('你好 world');
   });
 });

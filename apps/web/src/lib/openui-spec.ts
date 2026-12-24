@@ -50,6 +50,19 @@ const ExhibitReferenceCardBlockSchema = z.object({
   verificationStatus: VerificationStatusSchema,
 });
 
+const DraftReadinessSchema = z.enum(['READY', 'NEEDS_EVIDENCE', 'UNCLEAR_SCOPE']);
+
+const DraftReadinessCardBlockSchema = z.object({
+  type: z.literal('DraftReadinessCard'),
+  readiness: DraftReadinessSchema,
+  summary: z.string().min(1).max(2000),
+  missingSignals: z.array(z.string().min(1).max(400)).max(8),
+  weakAssumptions: z.array(z.string().min(1).max(400)).max(8),
+  suggestedSearchQueries: z.array(z.string().min(1).max(240)).max(6),
+  modelId: z.string().min(1).max(160).nullable().optional(),
+  degradedReason: z.string().min(1).max(80).nullable().optional(),
+});
+
 const NextExperimentCardBlockSchema = z.object({
   type: z.literal('NextExperimentCard'),
   title: z.string().min(1).max(160),
@@ -64,6 +77,7 @@ const DocketOpenUIBlockSchema = z.discriminatedUnion('type', [
   KillCriteriaListBlockSchema,
   EvidenceLedgerTableBlockSchema,
   ExhibitReferenceCardBlockSchema,
+  DraftReadinessCardBlockSchema,
   NextExperimentCardBlockSchema,
 ]);
 
@@ -103,6 +117,8 @@ function blockToStatement(name: string, block: DocketOpenUIBlock) {
       return `${name} = EvidenceLedgerTable(${lit(block.entries)})`;
     case 'ExhibitReferenceCard':
       return `${name} = ExhibitReferenceCard(${lit(block.id)}, ${lit(block.signalType)}, ${lit(block.sourceUrl)}, ${lit(block.excerptText)}, ${lit(block.verificationStatus)})`;
+    case 'DraftReadinessCard':
+      return `${name} = DraftReadinessCard(${lit(block.readiness)}, ${lit(block.summary)}, ${lit(block.missingSignals)}, ${lit(block.weakAssumptions)}, ${lit(block.suggestedSearchQueries)}, ${lit(block.modelId ?? null)}, ${lit(block.degradedReason ?? null)})`;
     case 'NextExperimentCard':
       return `${name} = NextExperimentCard(${lit(block.title)}, ${lit(block.hypothesis)}, ${lit(block.successMetric)}, ${lit(block.falsificationThreshold)})`;
   }

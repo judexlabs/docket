@@ -94,6 +94,10 @@ export const evaluationsRouter = {
 
       const byokApiKey = context.request.headers.get('x-ai-api-key');
 
+      const byokProvider = context.request.headers.get('x-ai-provider');
+
+      const byokModel = context.request.headers.get('x-ai-model');
+
       const result = await runStructuredEvaluation({
         mode: 'evaluate',
         panelRole: input.panelRole,
@@ -124,9 +128,17 @@ export const evaluationsRouter = {
         db: context.db,
         userId: context.actor.user.id,
         byokApiKey,
+        byokProvider,
+        byokModel,
       });
 
       const output = result.evaluation;
+
+      if (!output || !result.openuiSpec) {
+        throw new ORPCError('INTERNAL_SERVER_ERROR', {
+          message: 'Evaluation output was unavailable.',
+        });
+      }
 
       const nowMs = Date.now();
 

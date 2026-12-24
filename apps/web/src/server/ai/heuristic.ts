@@ -10,6 +10,7 @@ import {
   type VerificationStatus,
   stripInvisibleAndComments,
 } from '@judexlabs/docket-protocol';
+import { type DraftCritiqueOutput, DraftCritiqueOutputSchema } from '../../lib/draft-critique.ts';
 
 export interface HeuristicCaseInput {
   id?: string;
@@ -37,7 +38,7 @@ export interface HeuristicChallengeInput {
   status: ChallengeStatus;
 }
 
-export interface NextExperimentSuggestion {
+interface NextExperimentSuggestion {
   title: string;
   hypothesis: string;
   successMetric: string;
@@ -317,6 +318,128 @@ export function buildHeuristicEvaluation(input: {
   return { evaluation, nextExperiment };
 }
 
+export function buildHeuristicDraftCritique(input: {
+  caseData: HeuristicCaseInput;
+  exhibits: ReadonlyArray<HeuristicExhibitInput>;
+  challenges?: ReadonlyArray<HeuristicChallengeInput>;
+}) {
+  const title = sanitizeShort(input.caseData.title, 120) || 'Untitled case';
+
+  const persona = sanitizeShort(input.caseData.targetPersona ?? '', 80);
+
+  const category = sanitizeShort(input.caseData.category ?? '', 40) || 'software';
+
+  const oneLiner = sanitizeShort(input.caseData.oneLiner, 200);
+
+  const bodyText = sanitizeShort(input.caseData.bodyText ?? '', 400);
+
+  const verifiedExhibits = input.exhibits.filter(
+    (exhibit) => exhibit.verificationStatus === 'VERIFIED',
+  );
+
+  const unverifiedCount = input.exhibits.length - verifiedExhibits.length;
+
+  const unclearScope = title.length < 12 || oneLiner.length < 25 || persona.length < 3;
+
+  const readiness: DraftCritiqueOutput['readiness'] = unclearScope
+    ? 'UNCLEAR_SCOPE'
+    : verifiedExhibits.length === 0
+      ? 'NEEDS_EVIDENCE'
+      : 'READY';
+
+  const personaLabel = persona || 'the target persona';
+
+  const missingSignals: string[] = [];
+
+  if (verifiedExhibits.length === 0) {
+    missingSignals.push(
+      `At least one verified independent exhibit proving recurring pain for ${personaLabel}.`,
+    );
+  }
+
+  if (
+    !verifiedExhibits.some(
+      (exhibit) => exhibit.signalType === 'USER_COMPLAINT' || exhibit.signalType === 'FIELD_DATA',
+    )
+  ) {
+    missingSignals.push('Direct user complaints or field data documenting manual workaround cost.');
+  }
+
+  if (!verifiedExhibits.some((exhibit) => exhibit.signalType === 'COMPETITOR_PRICING')) {
+    missingSignals.push('Competitor pricing or concrete free substitute benchmark.');
+  }
+
+  if (bodyText.length < 40) {
+    missingSignals.push('Case brief details explaining current workarounds and failure modes.');
+  }
+
+  if (missingSignals.length === 0) {
+    missingSignals.push('Independent replication from a second organic acquisition channel.');
+  }
+
+  const weakAssumptions: string[] = [];
+
+  if (persona.length < 3) {
+    weakAssumptions.push('Target persona is too broad to reach and test within two weeks.');
+  }
+
+  if (unverifiedCount > 0) {
+    weakAssumptions.push(
+      `${unverifiedCount} attached exhibit(s) are unverified and cannot establish readiness yet.`,
+    );
+  }
+
+  weakAssumptions.push(
+    `Users in ${personaLabel} will switch away from existing manual workflows or free substitutes.`,
+  );
+
+  weakAssumptions.push(
+    'An organic acquisition wedge exists without relying on paid acquisition or platform gatekeepers.',
+  );
+
+  const suggestedSearchQueries = [
+    `"${title.slice(0, 60)}" workaround complaint`,
+    `site:github.com ${persona ? `${persona} ` : ''}${category} issue`,
+    `"${title.slice(0, 50)}" pricing alternative`,
+  ];
+
+  const nextExperiment: NextExperimentSuggestion =
+    readiness === 'UNCLEAR_SCOPE'
+      ? {
+          title: 'Narrow persona and observable pain claim',
+          hypothesis:
+            'A specific persona with a measurable weekly bottleneck can be falsified fast.',
+          successMetric: 'One-sentence claim names persona, workflow trigger, and cost of failure.',
+          falsificationThreshold:
+            'Cannot name 10 reachable people experiencing the issue this month.',
+        }
+      : verifiedExhibits.length === 0
+        ? {
+            title: `Verify first external exhibit for ${title.slice(0, 80)}`,
+            hypothesis: `Public complaints or pricing notes confirm ${personaLabel} experience this pain regularly.`,
+            successMetric: 'At least 1 third-party URL verified with a direct problem excerpt.',
+            falsificationThreshold:
+              'Zero independent public signals located after 10 structured searches.',
+          }
+        : {
+            title: 'Test organic channel response rate',
+            hypothesis: `${personaLabel} will share real workflow friction without paid incentives.`,
+            successMetric: 'At least 3 substantive replies from 15 targeted outreach notes.',
+            falsificationThreshold: 'Zero qualified replies after 20 targeted messages.',
+          };
+
+  const summary = `Deterministic draft critique for "${title}" — readiness: ${readiness} (${verifiedExhibits.length} verified, ${unverifiedCount} unverified/pending exhibit(s)).`;
+
+  return DraftCritiqueOutputSchema.parse({
+    readiness,
+    missingSignals: missingSignals.slice(0, 8),
+    weakAssumptions: weakAssumptions.slice(0, 8),
+    suggestedSearchQueries: suggestedSearchQueries.slice(0, 6),
+    summary,
+    nextExperiment,
+  });
+}
+
 export function buildHeuristicNarrative(input: {
   mode: 'evaluate' | 'draft' | 'copilot';
   caseData: HeuristicCaseInput;
@@ -326,16 +449,14 @@ export function buildHeuristicNarrative(input: {
 }) {
   const title = sanitizeShort(input.caseData.title, 120) || 'Untitled case';
 
-  const oneLiner = sanitizeShort(input.caseData.oneLiner, 200);
-
   const question = input.prompt ? sanitizeShort(input.prompt, 240) : '';
 
   if (input.mode === 'draft') {
+    const oneLiner = sanitizeShort(input.caseData.oneLiner, 200);
+
     return [
-      `Draft review for "${title}" (deterministic fallback).`,
+      `Draft critique for "${title}" (deterministic fallback).`,
       oneLiner ? `Core claim: ${oneLiner}` : null,
-      `Verdict: ${input.evaluation.verdict} (composite ${input.evaluation.scores.composite}/100, survival risk ${input.evaluation.scores.survivalRisk}/100).`,
-      `Top open criterion: ${input.evaluation.killCriteria[0]?.code ?? 'NONE'} — ${input.evaluation.killCriteria[0]?.statement ?? ''}`,
       `Next falsification step: ${input.nextExperiment.title}. ${input.nextExperiment.falsificationThreshold}`,
     ]
       .filter((line): line is string => Boolean(line))
@@ -343,11 +464,20 @@ export function buildHeuristicNarrative(input: {
   }
 
   if (input.mode === 'copilot') {
+    const verifiedCount = input.evaluation.evidenceLedger.filter(
+      (entry) => entry.tier === 'VERIFIED_FACT',
+    ).length;
+
+    const topRisk = input.evaluation.killCriteria[0];
+
     return [
       `Copilot review for "${title}" (deterministic fallback).`,
-      question ? `Prompt noted: "${question}"` : null,
-      `Current posture: ${input.evaluation.verdict} — ${input.evaluation.summary}`,
-      `Fastest kill test: ${input.nextExperiment.title}. Success: ${input.nextExperiment.successMetric} Kill if: ${input.nextExperiment.falsificationThreshold}`,
+      question ? `Question: "${question}"` : null,
+      verifiedCount > 0
+        ? `Evidence posture: ${input.evaluation.verdict} — ${input.evaluation.summary}`
+        : 'Evidence posture: zero verified exhibits currently anchor this claim.',
+      topRisk ? `Top open risk: ${topRisk.code} — ${topRisk.statement}` : null,
+      `Fastest kill test: ${input.nextExperiment.title}. Kill if: ${input.nextExperiment.falsificationThreshold}`,
     ]
       .filter((line): line is string => Boolean(line))
       .join('\n\n');

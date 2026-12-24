@@ -3,6 +3,7 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DraftCritiquePanel } from '@/components/cases/draft-critique-panel.tsx';
+import { buildByokHeaders } from '@/components/cases/byok-controls.tsx';
 import { SimilarCasesCard, useSimilarCases } from '@/components/cases/similar-cases-card.tsx';
 import { TiptapEditor, emptyTiptapDoc } from '@/components/editor/tiptap-editor.tsx';
 import { Button } from '@/components/ui/button.tsx';
@@ -14,14 +15,15 @@ import {
 } from '@/components/ui/dropdown-menu.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { Textarea } from '@/components/ui/textarea.tsx';
+import { type ParsedAiEvaluationEvent, extractErrorMessage } from '@/lib/ai-stream.ts';
 import {
-  type ParsedAiEvaluationEvent,
-  clearByokKeyFromSession,
-  extractErrorMessage,
-  parseAiStreamResponse,
-  readByokKeyFromSession,
-  writeByokKeyToSession,
-} from '@/lib/ai-stream.ts';
+  type StoredByokSession,
+  clearByokSession,
+  readByokSession,
+  writeByokSession,
+} from '@/lib/byok-session.ts';
+import { streamDraftCritique } from '@/lib/draft-critique.ts';
+import type { ByokProvider } from '@/server/ai/rubrics.ts';
 import { authClient } from '@/lib/auth-client.ts';
 import { DOCKET_CATEGORIES, SIGNAL_TYPES } from '@/lib/case/constants.ts';
 import { createDraftExhibitIdGenerator, normalizeDraftBodyText } from '@/lib/case/draft.ts';
@@ -70,11 +72,17 @@ function SubmitCasePage() {
     ]);
   }
 
-  const [byokKey, setByokKey] = useState('');
+  const [byok, setByok] = useState<StoredByokSession>({
+    apiKey: '',
+    provider: 'openai',
+    model: '',
+  });
 
   const [persistInSession, setPersistInSession] = useState(false);
 
   const [critiquing, setCritiquing] = useState(false);
+
+  const [partialCritique, setPartialCritique] = useState<Record<string, unknown> | null>(null);
 
   const [critique, setCritique] = useState<{
     assistantText: string;
@@ -90,24 +98,34 @@ function SubmitCasePage() {
   const similarCases = useSimilarCases(title, oneLiner);
 
   useEffect(() => {
-    const saved = readByokKeyFromSession();
+    const saved = readByokSession();
 
-    if (saved) {
-      setByokKey(saved);
+    if (saved.apiKey) {
+      setByok(saved);
 
       setPersistInSession(true);
     }
   }, []);
 
-  function updateByok(nextKey: string, nextPersist: boolean) {
-    setByokKey(nextKey);
+  function updateByok(
+    nextKey: string,
+    nextPersist: boolean,
+    meta?: { provider: ByokProvider; model: string },
+  ) {
+    const next: StoredByokSession = {
+      apiKey: nextKey,
+      provider: meta?.provider ?? byok.provider,
+      model: meta?.model ?? byok.model,
+    };
+
+    setByok(next);
 
     setPersistInSession(nextPersist);
 
     if (nextPersist) {
-      writeByokKeyToSession(nextKey);
+      writeByokSession(next);
     } else {
-      clearByokKeyFromSession();
+      clearByokSession();
     }
   }
 
@@ -130,13 +148,11 @@ function SubmitCasePage() {
 
     setError(null);
 
+    setPartialCritique(null);
+
+    setCritique(null);
+
     try {
-      const headers: Record<string, string> = { 'content-type': 'application/json' };
-
-      if (byokKey.trim()) {
-        headers['x-ai-api-key'] = byokKey.trim();
-      }
-
       const validExhibits = exhibits
         .filter((row) => validateExhibitUrl(row.sourceUrl.trim()).ok && row.excerptText.trim())
         .map((row) => ({
@@ -147,12 +163,9 @@ function SubmitCasePage() {
           verificationStatus: 'PENDING' as const,
         }));
 
-      const response = await fetch('/api/ai/evaluate', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          mode: 'draft',
-          panelRole: 'INTAKE_TRIAGE',
+      const finalResult = await streamDraftCritique(
+        {
+          headers: buildByokHeaders(byok),
           draft: {
             title: title.trim(),
             oneLiner: oneLiner.trim(),
@@ -161,16 +174,23 @@ function SubmitCasePage() {
             bodyText: normalizeDraftBodyText(bodyText),
             exhibits: validExhibits.length > 0 ? validExhibits : undefined,
           },
-        }),
-      });
+        },
+        {
+          onPartial: (partial) => setPartialCritique(partial),
+          onTextDelta: (delta) =>
+            setCritique((prev) => ({
+              assistantText: `${prev?.assistantText ?? ''}${delta}`,
+              evaluation: prev?.evaluation ?? null,
+            })),
+          onEvaluation: (evaluation) =>
+            setCritique((prev) => ({
+              assistantText: prev?.assistantText ?? '',
+              evaluation,
+            })),
+        },
+      );
 
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { message?: string } | null;
-
-        throw new Error(body?.message ?? `Draft critique failed (${response.status}).`);
-      }
-
-      setCritique(await parseAiStreamResponse(response));
+      setCritique(finalResult);
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to run draft critique.'));
     } finally {
@@ -459,11 +479,14 @@ function SubmitCasePage() {
         <aside className="flex flex-col gap-4 lg:col-span-2">
           <SimilarCasesCard items={similarCases.items} loading={similarCases.loading} />
           <DraftCritiquePanel
-            byokKey={byokKey}
+            byokKey={byok.apiKey}
+            byokProvider={byok.provider}
+            byokModel={byok.model}
             persistInSession={persistInSession}
             onUpdateByok={updateByok}
             critiquing={critiquing}
             onCritique={handleCritiqueDraft}
+            partialCritique={partialCritique}
             critique={critique}
           />
         </aside>

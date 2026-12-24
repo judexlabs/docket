@@ -3,14 +3,13 @@ import { ChevronDown, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   type ParsedAiEvaluationEvent,
-  clearByokKeyFromSession,
+  consumeAiStreamResponse,
   extractErrorMessage,
-  parseAiStreamResponse,
-  readByokKeyFromSession,
-  writeByokKeyToSession,
 } from '@/lib/ai-stream.ts';
+import { clearByokSession, readByokSession, writeByokSession } from '@/lib/byok-session.ts';
 import type { EvaluationItem } from '@/lib/case/types.ts';
 import { formatUtcDate } from '@/lib/case/ui.ts';
+import type { ByokProvider } from '@/server/ai/rubrics.ts';
 import { DocketOpenUIRenderer } from '../openui/docket-library.tsx';
 import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
@@ -20,15 +19,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu.tsx';
-import { Input } from '../ui/input.tsx';
 import { Textarea } from '../ui/textarea.tsx';
+import { ByokControls, buildByokHeaders } from './byok-controls.tsx';
 
 interface AiPanelSectionProps {
   caseId: string;
   evaluations: ReadonlyArray<EvaluationItem>;
   caseEditedAt?: number | null;
   canRunAi: boolean;
-  onTriggerEvaluation: (panelRole: PanelRole, byokKey: string) => Promise<void>;
+  onTriggerEvaluation: (
+    panelRole: PanelRole,
+    byokKey: string,
+    byokMeta?: { provider: ByokProvider; model: string },
+  ) => Promise<void>;
 }
 
 const PANEL_ROLES: readonly PanelRole[] = [
@@ -51,6 +54,10 @@ export function AiPanelSection({
 
   const [byokKey, setByokKey] = useState('');
 
+  const [byokProvider, setByokProvider] = useState<ByokProvider>('openai');
+
+  const [byokModel, setByokModel] = useState('');
+
   const [persistInSession, setPersistInSession] = useState(false);
 
   const [runningEval, setRunningEval] = useState(false);
@@ -67,10 +74,14 @@ export function AiPanelSection({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const saved = readByokKeyFromSession();
+    const saved = readByokSession();
 
-    if (saved) {
-      setByokKey(saved);
+    if (saved.apiKey) {
+      setByokKey(saved.apiKey);
+
+      setByokProvider(saved.provider);
+
+      setByokModel(saved.model);
 
       setPersistInSession(true);
     }
@@ -85,15 +96,28 @@ export function AiPanelSection({
   const activeEval =
     evaluations.find((item) => item.id === selectedEvalId) ?? evaluations[0] ?? null;
 
-  function updateByok(nextKey: string, nextPersist: boolean) {
-    setByokKey(nextKey);
+  function updateByok(next: {
+    apiKey: string;
+    provider: ByokProvider;
+    model: string;
+    persistInSession: boolean;
+  }) {
+    setByokKey(next.apiKey);
 
-    setPersistInSession(nextPersist);
+    setByokProvider(next.provider);
 
-    if (nextPersist) {
-      writeByokKeyToSession(nextKey);
+    setByokModel(next.model);
+
+    setPersistInSession(next.persistInSession);
+
+    if (next.persistInSession) {
+      writeByokSession({
+        apiKey: next.apiKey,
+        provider: next.provider,
+        model: next.model,
+      });
     } else {
-      clearByokKeyFromSession();
+      clearByokSession();
     }
   }
 
@@ -103,7 +127,10 @@ export function AiPanelSection({
     setError(null);
 
     try {
-      await onTriggerEvaluation(panelRole, byokKey.trim());
+      await onTriggerEvaluation(panelRole, byokKey.trim(), {
+        provider: byokProvider,
+        model: byokModel.trim(),
+      });
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to run panel evaluation.'));
     } finally {
@@ -124,14 +151,13 @@ export function AiPanelSection({
 
     setError(null);
 
+    setCopilotResult({ assistantText: '', evaluation: null });
+
     try {
       const headers: Record<string, string> = {
         'content-type': 'application/json',
+        ...buildByokHeaders({ apiKey: byokKey, provider: byokProvider, model: byokModel }),
       };
-
-      if (byokKey.trim()) {
-        headers['x-ai-api-key'] = byokKey.trim();
-      }
 
       const response = await fetch('/api/ai/evaluate', {
         method: 'POST',
@@ -150,7 +176,20 @@ export function AiPanelSection({
         throw new Error(body?.message ?? `Copilot failed (${response.status}).`);
       }
 
-      const parsed = await parseAiStreamResponse(response);
+      const parsed = await consumeAiStreamResponse(response, {
+        onTextDelta: (delta) => {
+          setCopilotResult((prev) => ({
+            assistantText: `${prev?.assistantText ?? ''}${delta}`,
+            evaluation: prev?.evaluation ?? null,
+          }));
+        },
+        onEvaluation: (evaluation) => {
+          setCopilotResult((prev) => ({
+            assistantText: prev?.assistantText ?? '',
+            evaluation,
+          }));
+        },
+      });
 
       setCopilotResult(parsed);
     } catch (err) {
@@ -196,25 +235,14 @@ export function AiPanelSection({
 
       {canRunAi ? (
         <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Input
-              type="password"
-              autoComplete="off"
-              value={byokKey}
-              onChange={(event) => updateByok(event.target.value, persistInSession)}
-              placeholder="Optional stateless BYOK API key (sent only in x-ai-api-key header)"
-              aria-label="Optional BYOK AI API key"
-            />
-            <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-ink-muted">
-              <input
-                type="checkbox"
-                checked={persistInSession}
-                onChange={(event) => updateByok(byokKey, event.target.checked)}
-                className="accent-accent-solid"
-              />
-              <span>Remember for this tab</span>
-            </label>
-          </div>
+          <ByokControls
+            apiKey={byokKey}
+            provider={byokProvider}
+            model={byokModel}
+            persistInSession={persistInSession}
+            keyPlaceholder="Optional stateless BYOK API key (sent only in x-ai-api-key header)"
+            onChange={updateByok}
+          />
           <p className="text-xs text-ink-muted">
             Never stored on the server. When omitted, Docket uses the server model or heuristic
             fallback.
@@ -287,28 +315,31 @@ export function AiPanelSection({
           />
           <div className="flex justify-end">
             <Button type="submit" size="sm" variant="secondary" disabled={runningCopilot}>
-              {runningCopilot ? 'Running...' : 'Ask Copilot'}
+              {runningCopilot ? 'Streaming...' : 'Ask Copilot'}
             </Button>
           </div>
           {copilotResult ? (
             <div className="flex flex-col gap-3 border-t border-border pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="outline">
-                  Model: {copilotResult.evaluation?.modelId ?? 'docket-heuristic-v1'}
-                </Badge>
-                {copilotResult.evaluation?.degradedReason ? (
-                  <Badge variant="secondary">
-                    Fallback: {copilotResult.evaluation.degradedReason}
-                  </Badge>
-                ) : null}
-              </div>
+              {copilotResult.evaluation ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">Model: {copilotResult.evaluation.modelId}</Badge>
+                  {copilotResult.evaluation.degradedReason ? (
+                    <Badge variant="secondary">
+                      Fallback: {copilotResult.evaluation.degradedReason}
+                    </Badge>
+                  ) : null}
+                </div>
+              ) : null}
               {copilotResult.assistantText ? (
                 <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">
                   {copilotResult.assistantText}
                 </p>
               ) : null}
               {copilotResult.evaluation?.openuiSpec ? (
-                <DocketOpenUIRenderer spec={copilotResult.evaluation.openuiSpec} />
+                <DocketOpenUIRenderer
+                  spec={copilotResult.evaluation.openuiSpec}
+                  isStreaming={runningCopilot}
+                />
               ) : null}
             </div>
           ) : null}
