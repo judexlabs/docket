@@ -286,4 +286,102 @@ describe('oRPC visibility, caching, write-free auth, and conflict guards', () =>
 
     expect(persistedChallenge.status).toBe('CONFIRMED_FATAL');
   });
+
+  it('guards anonymous viewerVote isolation, concurrent vote withdrawal, and zero-write rejected cases.update', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = createBaseEnv(d1);
+
+    const serverUrl = await startServer(env);
+
+    const author = await createActor(env, serverUrl, 't5-author@example.org', 'user', sqlite);
+
+    const voter = await createActor(env, serverUrl, 't5-voter@example.org', 'user', sqlite);
+
+    const authorClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${author.apiKey}` },
+    });
+
+    const voterClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${voter.apiKey}` },
+    });
+
+    const created = await authorClient.cases.create({
+      title: 'Guard Vote and Update Isolation Case',
+      oneLiner: 'Ensure anonymous reads never leak viewerVote and rejected edits do not write.',
+      targetPersona: 'Security reviewers',
+      category: 'security',
+    });
+
+    await voterClient.cases.vote({ caseId: created.id, value: 1 });
+
+    const anonResponse = await fetch(`${serverUrl}/api/rpc/cases/getBySlug`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ json: { slug: created.slug } }),
+    });
+
+    expect(anonResponse.status).toBe(200);
+
+    expect(anonResponse.headers.get('cache-control')).toBe(
+      'public, s-maxage=30, stale-while-revalidate=120',
+    );
+
+    const anonPayload = (await anonResponse.json()) as { json: { viewerVote: number } };
+
+    expect(anonPayload.json.viewerVote).toBe(0);
+
+    const authResponse = await fetch(`${serverUrl}/api/rpc/cases/getBySlug`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${voter.apiKey}`,
+      },
+      body: JSON.stringify({ json: { slug: created.slug } }),
+    });
+
+    expect(authResponse.status).toBe(200);
+    expect(authResponse.headers.get('cache-control')).toBe('private, no-store');
+
+    const authPayload = (await authResponse.json()) as { json: { viewerVote: number } };
+
+    expect(authPayload.json.viewerVote).toBe(1);
+
+    await Promise.all([
+      voterClient.cases.vote({ caseId: created.id, value: 0 }),
+      voterClient.cases.vote({ caseId: created.id, value: 0 }),
+    ]);
+
+    const repEvents = sqlite
+      .prepare('SELECT delta FROM reputation_events WHERE user_id = ? AND reason = ?')
+      .all(author.userId, 'CASE_VOTE_DELTA') as Array<{ delta: number }>;
+
+    expect(repEvents.map((row) => row.delta).sort((a, b) => a - b)).toEqual([-1, 1]);
+
+    const sentinelUpdatedAt = 1_700_000_000_000;
+
+    sqlite
+      .prepare('UPDATE cases SET updated_at = ? WHERE id = ?')
+      .run(sentinelUpdatedAt, created.id);
+
+    const forbiddenUpdate = await fetch(`${serverUrl}/api/rpc/cases/update`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${voter.apiKey}`,
+      },
+      body: JSON.stringify({ json: { caseId: created.id, title: 'Unauthorized Title Change' } }),
+    });
+
+    expect(forbiddenUpdate.status).toBe(403);
+
+    const afterRejectedUpdate = sqlite
+      .prepare('SELECT updated_at, edited_at FROM cases WHERE id = ?')
+      .get(created.id) as { updated_at: number; edited_at: number | null };
+
+    expect(afterRejectedUpdate.updated_at).toBe(sentinelUpdatedAt);
+    expect(afterRejectedUpdate.edited_at).toBeNull();
+  });
 });

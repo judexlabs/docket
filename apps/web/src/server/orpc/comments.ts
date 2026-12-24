@@ -1,8 +1,8 @@
 import { sanitizeTiptapDoc } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { comments } from '../../db/schema.ts';
+import { comments, user } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import {
@@ -21,8 +21,13 @@ export const commentsRouter = {
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
 
       return context.db
-        .select()
+        .select({
+          ...getTableColumns(comments),
+          authorHandle: user.handle,
+          authorName: user.name,
+        })
         .from(comments)
+        .innerJoin(user, eq(comments.authorId, user.id))
         .where(
           and(
             eq(comments.caseId, input.caseId),

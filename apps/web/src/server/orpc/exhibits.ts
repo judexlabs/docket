@@ -5,9 +5,9 @@ import {
   validateExhibitUrl,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns } from 'drizzle-orm';
 import { z } from 'zod';
-import { exhibits } from '../../db/schema.ts';
+import { exhibits, user } from '../../db/schema.ts';
 import { tryConsumeDailyBudget } from '../budgets.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { parsePositiveInt } from '../env.ts';
@@ -43,8 +43,13 @@ export const exhibitsRouter = {
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
 
       return context.db
-        .select()
+        .select({
+          ...getTableColumns(exhibits),
+          authorHandle: user.handle,
+          authorName: user.name,
+        })
         .from(exhibits)
+        .innerJoin(user, eq(exhibits.authorId, user.id))
         .where(eq(exhibits.caseId, input.caseId))
         .orderBy(asc(exhibits.createdAt))
         .limit(limit);

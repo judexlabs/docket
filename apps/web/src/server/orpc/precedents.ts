@@ -6,9 +6,9 @@ import {
   stripInvisibleAndComments,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { cases, precedents } from '../../db/schema.ts';
+import { cases, precedents, user } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, publicProcedure } from './context.ts';
@@ -22,8 +22,13 @@ export const precedentsRouter = {
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
 
       return context.db
-        .select()
+        .select({
+          ...getTableColumns(precedents),
+          authorHandle: user.handle,
+          authorName: user.name,
+        })
         .from(precedents)
+        .innerJoin(user, eq(precedents.authorId, user.id))
         .where(eq(precedents.caseId, input.caseId))
         .orderBy(desc(precedents.createdAt))
         .limit(limit);

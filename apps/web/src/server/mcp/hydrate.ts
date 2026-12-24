@@ -1,6 +1,6 @@
-import { and, asc, desc, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { DocketDb } from '../../db/index.ts';
-import { challenges, comments, evaluations, exhibits, precedents } from '../../db/schema.ts';
+import { challenges, comments, evaluations, exhibits, precedents, user } from '../../db/schema.ts';
 import { spotlightFullCase } from './tool-defs.ts';
 
 const MAX_CHILDREN_PER_CASE = 50;
@@ -70,8 +70,11 @@ export async function hydratePublicCasesBatch(
           snapshotSha256: exhibits.snapshotSha256,
           httpStatus: exhibits.httpStatus,
           verificationStatus: exhibits.verificationStatus,
+          authorHandle: user.handle,
+          authorName: user.name,
         })
         .from(exhibits)
+        .innerJoin(user, eq(exhibits.authorId, user.id))
         .where(inArray(exhibits.caseId, caseIds))
         .orderBy(asc(exhibits.createdAt))
         .limit(rowCap),
@@ -85,8 +88,11 @@ export async function hydratePublicCasesBatch(
           rationale: challenges.rationale,
           linkedExhibitIdsJson: challenges.linkedExhibitIdsJson,
           status: challenges.status,
+          authorHandle: user.handle,
+          authorName: user.name,
         })
         .from(challenges)
+        .innerJoin(user, eq(challenges.authorId, user.id))
         .where(inArray(challenges.caseId, caseIds))
         .orderBy(desc(challenges.createdAt))
         .limit(rowCap),
@@ -111,8 +117,11 @@ export async function hydratePublicCasesBatch(
           parentId: comments.parentId,
           bodyText: comments.bodyText,
           createdAt: comments.createdAt,
+          authorHandle: user.handle,
+          authorName: user.name,
         })
         .from(comments)
+        .innerJoin(user, eq(comments.authorId, user.id))
         .where(
           and(
             inArray(comments.caseId, caseIds),
@@ -131,8 +140,11 @@ export async function hydratePublicCasesBatch(
           liveUrl: precedents.liveUrl,
           outcome: precedents.outcome,
           summary: precedents.summary,
+          authorHandle: user.handle,
+          authorName: user.name,
         })
         .from(precedents)
+        .innerJoin(user, eq(precedents.authorId, user.id))
         .where(inArray(precedents.caseId, caseIds))
         .orderBy(desc(precedents.createdAt))
         .limit(rowCap),

@@ -320,6 +320,8 @@ interface FullCaseRow extends CaseSummaryRow {
     snapshotSha256: string | null;
     httpStatus: number | null;
     verificationStatus: string;
+    authorHandle?: string;
+    authorName?: string;
   }>;
   challenges: ReadonlyArray<{
     id: string;
@@ -329,6 +331,8 @@ interface FullCaseRow extends CaseSummaryRow {
     rationale: string;
     linkedExhibitIdsJson: string;
     status: string;
+    authorHandle?: string;
+    authorName?: string;
   }>;
   evaluations: ReadonlyArray<{
     id: string;
@@ -345,12 +349,16 @@ interface FullCaseRow extends CaseSummaryRow {
     liveUrl: string | null;
     outcome: string;
     summary: string;
+    authorHandle?: string;
+    authorName?: string;
   }>;
   comments: ReadonlyArray<{
     id: string;
     parentId: string | null;
     bodyText: string;
     createdAt: number;
+    authorHandle?: string;
+    authorName?: string;
   }>;
 }
 
@@ -403,8 +411,34 @@ export function spotlightFullCase(row: FullCaseRow) {
 
   const nonce = extractNonce(wrapped.delimiter);
 
+  const wrapOptionalAuthor = (item: { authorHandle?: string; authorName?: string }) => ({
+    ...(item.authorHandle !== undefined
+      ? {
+          authorHandle: spotlightUntrusted(item.authorHandle, nonce ? { nonce } : undefined)
+            .wrapped,
+        }
+      : {}),
+    ...(item.authorName !== undefined
+      ? {
+          authorName: spotlightUntrusted(item.authorName, nonce ? { nonce } : undefined).wrapped,
+        }
+      : {}),
+  });
+
   return {
     ...wrapped,
+    exhibits: wrapped.exhibits.map((exhibit, index) => ({
+      ...exhibit,
+      ...wrapOptionalAuthor(row.exhibits[index] ?? {}),
+    })),
+    challenges: wrapped.challenges.map((challenge, index) => ({
+      ...challenge,
+      ...wrapOptionalAuthor(row.challenges[index] ?? {}),
+    })),
+    precedents: wrapped.precedents.map((precedent, index) => ({
+      ...precedent,
+      ...wrapOptionalAuthor(row.precedents[index] ?? {}),
+    })),
     scores: {
       composite: row.scoreComposite,
       evidenceStrength: row.scoreEvidence,
@@ -426,6 +460,7 @@ export function spotlightFullCase(row: FullCaseRow) {
       parentId: comment.parentId,
       bodyText: spotlightUntrusted(comment.bodyText, nonce ? { nonce } : undefined).wrapped,
       createdAt: comment.createdAt,
+      ...wrapOptionalAuthor(comment),
     })),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

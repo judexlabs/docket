@@ -5,6 +5,7 @@ import {
   canTransitionCase,
   computeHeatScore,
   sanitizeTiptapDoc,
+  stripInvisibleAndComments,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
 import { and, eq, isNull, ne } from 'drizzle-orm';
@@ -14,6 +15,7 @@ import { readCaseTransitionCounts, recomputeCaseAggregates } from '../case-aggre
 import { awardHonestSelfDismissReputation, syncCaseVoteReputation } from '../reputation.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { casesReadProcedures } from './cases-read.ts';
+import { casesUpdateProcedures, resolveCaseActorRole } from './cases-update.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, requireModOrAdmin } from './context.ts';
 
 function slugifyTitle(title: string) {
@@ -29,20 +31,9 @@ function slugifyTitle(title: string) {
   return `${safeBase}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-function resolveCaseActorRole(role: 'user' | 'mod' | 'admin', userId: string, authorId: string) {
-  if (role === 'admin' || role === 'mod') {
-    return role;
-  }
-
-  if (userId === authorId) {
-    return 'author' as const;
-  }
-
-  return null;
-}
-
 export const casesRouter = {
   ...casesReadProcedures,
+  ...casesUpdateProcedures,
 
   create: mutationProcedure.input(CaseInputSchema).handler(async ({ input, context }) => {
     await enforceScopeAndRateLimit(context, {
@@ -168,7 +159,7 @@ export const casesRouter = {
     }),
 
   dismiss: mutationProcedure
-    .input(z.object({ caseId: z.string().min(1) }))
+    .input(z.object({ caseId: z.string().min(1), reason: z.string().max(500).optional() }))
     .handler(async ({ input, context }) => {
       await enforceScopeAndRateLimit(context, {
         scope: 'cases:write',
@@ -218,9 +209,15 @@ export const casesRouter = {
 
       const nowMs = Date.now();
 
+      const cleanReason = input.reason ? stripInvisibleAndComments(input.reason).trim() : '';
+
       const [updated] = await context.db
         .update(cases)
-        .set({ lifecycleState: 'DISMISSED', updatedAt: nowMs })
+        .set({
+          lifecycleState: 'DISMISSED',
+          dismissReason: cleanReason.length > 0 ? cleanReason : null,
+          updatedAt: nowMs,
+        })
         .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
         .returning();
 
@@ -251,7 +248,7 @@ export const casesRouter = {
         await awardHonestSelfDismissReputation(context.db, {
           caseId: caseRow.id,
           authorId: caseRow.authorId,
-          dismissReason: '',
+          dismissReason: cleanReason,
           hasSubstantiveActivity:
             counts.verifiedExhibitCount >= 1 ||
             evalRows.length >= 1 ||
@@ -347,7 +344,7 @@ export const casesRouter = {
     .input(
       z.object({
         caseId: z.string().min(1),
-        value: z.union([z.literal(-1), z.literal(1)]),
+        value: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
       }),
     )
     .handler(async ({ input, context }) => {
@@ -362,36 +359,51 @@ export const casesRouter = {
 
       const nowMs = Date.now();
 
-      const [insertedVote] = await context.db
-        .insert(caseVotes)
-        .values({
-          caseId: input.caseId,
-          userId: context.actor.user.id,
-          value: input.value,
-          createdAt: nowMs,
-        })
-        .onConflictDoNothing({ target: [caseVotes.caseId, caseVotes.userId] })
-        .returning({ value: caseVotes.value });
+      let prevVote: -1 | 0 | 1 | null = null;
 
-      let prevVote: -1 | 0 | 1 | null = insertedVote ? 0 : null;
-
-      if (prevVote === null) {
-        const oppositeVote = input.value === 1 ? -1 : 1;
-
-        const [flippedVote] = await context.db
-          .update(caseVotes)
-          .set({ value: input.value, createdAt: nowMs })
+      if (input.value === 0) {
+        const [deletedVote] = await context.db
+          .delete(caseVotes)
           .where(
-            and(
-              eq(caseVotes.caseId, input.caseId),
-              eq(caseVotes.userId, context.actor.user.id),
-              eq(caseVotes.value, oppositeVote),
-            ),
+            and(eq(caseVotes.caseId, input.caseId), eq(caseVotes.userId, context.actor.user.id)),
           )
           .returning({ value: caseVotes.value });
 
-        if (flippedVote) {
-          prevVote = oppositeVote;
+        if (deletedVote) {
+          prevVote = deletedVote.value === 1 ? 1 : -1;
+        }
+      } else {
+        const [insertedVote] = await context.db
+          .insert(caseVotes)
+          .values({
+            caseId: input.caseId,
+            userId: context.actor.user.id,
+            value: input.value,
+            createdAt: nowMs,
+          })
+          .onConflictDoNothing({ target: [caseVotes.caseId, caseVotes.userId] })
+          .returning({ value: caseVotes.value });
+
+        if (insertedVote) {
+          prevVote = 0;
+        } else {
+          const oppositeVote = input.value === 1 ? -1 : 1;
+
+          const [flippedVote] = await context.db
+            .update(caseVotes)
+            .set({ value: input.value, createdAt: nowMs })
+            .where(
+              and(
+                eq(caseVotes.caseId, input.caseId),
+                eq(caseVotes.userId, context.actor.user.id),
+                eq(caseVotes.value, oppositeVote),
+              ),
+            )
+            .returning({ value: caseVotes.value });
+
+          if (flippedVote) {
+            prevVote = oppositeVote;
+          }
         }
       }
 

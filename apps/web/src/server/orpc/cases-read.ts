@@ -1,7 +1,8 @@
 import { ORPCError } from '@orpc/server';
-import { and, asc, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  caseVotes,
   cases,
   challenges,
   comments,
@@ -211,8 +212,10 @@ export const casesReadProcedures = {
           commentCount: cases.commentCount,
           precedentCount: cases.precedentCount,
           voteScore: cases.voteScore,
+          dismissReason: cases.dismissReason,
           hiddenAt: cases.hiddenAt,
           deletedAt: cases.deletedAt,
+          editedAt: cases.editedAt,
           createdAt: cases.createdAt,
           updatedAt: cases.updatedAt,
           authorHandle: user.handle,
@@ -233,14 +236,24 @@ export const casesReadProcedures = {
       const [exhibitRows, challengeRows, evaluationRows, commentRows, precedentRows] =
         await Promise.all([
           context.db
-            .select()
+            .select({
+              ...getTableColumns(exhibits),
+              authorHandle: user.handle,
+              authorName: user.name,
+            })
             .from(exhibits)
+            .innerJoin(user, eq(exhibits.authorId, user.id))
             .where(eq(exhibits.caseId, caseRow.id))
             .orderBy(asc(exhibits.createdAt))
             .limit(MAX_PAGE_LIMIT),
           context.db
-            .select()
+            .select({
+              ...getTableColumns(challenges),
+              authorHandle: user.handle,
+              authorName: user.name,
+            })
             .from(challenges)
+            .innerJoin(user, eq(challenges.authorId, user.id))
             .where(eq(challenges.caseId, caseRow.id))
             .orderBy(desc(challenges.createdAt))
             .limit(MAX_PAGE_LIMIT),
@@ -251,8 +264,13 @@ export const casesReadProcedures = {
             .orderBy(desc(evaluations.createdAt))
             .limit(MAX_PAGE_LIMIT),
           context.db
-            .select()
+            .select({
+              ...getTableColumns(comments),
+              authorHandle: user.handle,
+              authorName: user.name,
+            })
             .from(comments)
+            .innerJoin(user, eq(comments.authorId, user.id))
             .where(
               and(
                 eq(comments.caseId, caseRow.id),
@@ -263,15 +281,35 @@ export const casesReadProcedures = {
             .orderBy(asc(comments.createdAt))
             .limit(MAX_PAGE_LIMIT),
           context.db
-            .select()
+            .select({
+              ...getTableColumns(precedents),
+              authorHandle: user.handle,
+              authorName: user.name,
+            })
             .from(precedents)
+            .innerJoin(user, eq(precedents.authorId, user.id))
             .where(eq(precedents.caseId, caseRow.id))
             .orderBy(desc(precedents.createdAt))
             .limit(MAX_PAGE_LIMIT),
         ]);
 
+      let viewerVote: -1 | 0 | 1 = 0;
+
+      if (context.actor !== null) {
+        const [voteRow] = await context.db
+          .select({ value: caseVotes.value })
+          .from(caseVotes)
+          .where(and(eq(caseVotes.caseId, caseRow.id), eq(caseVotes.userId, context.actor.user.id)))
+          .limit(1);
+
+        if (voteRow?.value === 1 || voteRow?.value === -1) {
+          viewerVote = voteRow.value;
+        }
+      }
+
       return {
         ...caseRow,
+        viewerVote,
         exhibits: exhibitRows,
         challenges: challengeRows,
         evaluations: evaluationRows,

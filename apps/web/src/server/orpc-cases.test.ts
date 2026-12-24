@@ -509,4 +509,427 @@ describe('oRPC API routers and HTTP security guards', () => {
 
     await expect(originlessClient.cases.list({})).rejects.toThrow(/base URL/i);
   });
+
+  it('returns contributor handles, viewerVote, and handles vote withdrawal and author rep sync', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = createBaseEnv(d1);
+
+    const { server, serverUrl } = await startRpcServer(env);
+
+    activeServers.push(server);
+
+    const author = await createSessionAndKey(
+      env,
+      serverUrl,
+      'attr-author@example.org',
+      'user',
+      sqlite,
+    );
+
+    const challenger = await createSessionAndKey(
+      env,
+      serverUrl,
+      'attr-chal@example.org',
+      'user',
+      sqlite,
+    );
+
+    const voter = await createSessionAndKey(
+      env,
+      serverUrl,
+      'attr-voter@example.org',
+      'user',
+      sqlite,
+    );
+
+    const authorClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${author.apiKey}` },
+    });
+
+    const challengerClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${challenger.apiKey}` },
+    });
+
+    const voterClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${voter.apiKey}` },
+    });
+
+    const anonClient = createDocketRpcClient({ baseUrl: serverUrl });
+
+    const created = await authorClient.cases.create({
+      title: 'Contributor Attribution Case',
+      oneLiner: 'Verify contributor handles and vote withdrawal semantics.',
+      targetPersona: 'Community reviewers',
+      category: 'devtools',
+    });
+
+    const exhibit = await challengerClient.exhibits.add({
+      caseId: created.id,
+      signalType: 'FIELD_DATA',
+      sourceUrl: 'https://example.com/contrib-signal',
+      excerptText: 'Teams repeatedly ask who submitted each piece of evidence.',
+    });
+
+    await challengerClient.challenges.add({
+      caseId: created.id,
+      basis: 'EVIDENCE',
+      riskCode: 'ATTRIBUTION_GAP',
+      severity: 'MEDIUM',
+      rationale: 'Missing handles make peer review accountability difficult.',
+      linkedExhibitIds: [exhibit.id],
+    });
+
+    await challengerClient.precedents.add({
+      caseId: created.id,
+      name: 'Peer Ledger',
+      outcome: 'IN_PROGRESS',
+      summary: 'Active prototype tracking contributor provenance per item.',
+    });
+
+    await challengerClient.comments.add({
+      caseId: created.id,
+      bodyJson: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Handle check.' }] }],
+      },
+    });
+
+    const challengerRow = sqlite
+      .prepare('SELECT handle, name FROM user WHERE id = ?')
+      .get(challenger.userId) as { handle: string; name: string };
+
+    await voterClient.cases.vote({ caseId: created.id, value: 1 });
+
+    const voterDossier = await voterClient.cases.getBySlug({ slug: created.slug });
+
+    expect(voterDossier.viewerVote).toBe(1);
+    expect(voterDossier.dismissReason).toBeNull();
+    expect(voterDossier.editedAt).toBeNull();
+
+    expect(voterDossier.exhibits[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    expect(voterDossier.challenges[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    expect(voterDossier.precedents[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    expect(voterDossier.comments[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    const [exhibitsList, commentsList, precedentsList] = await Promise.all([
+      anonClient.exhibits.listByCase({ caseId: created.id }),
+      anonClient.comments.listByCase({ caseId: created.id }),
+      anonClient.precedents.listByCase({ caseId: created.id }),
+    ]);
+
+    expect(exhibitsList[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    expect(commentsList[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    expect(precedentsList[0]).toMatchObject({
+      authorHandle: challengerRow.handle,
+      authorName: challengerRow.name,
+    });
+
+    const anonDossier = await anonClient.cases.getBySlug({ slug: created.slug });
+
+    expect(anonDossier.viewerVote).toBe(0);
+
+    const authorBeforeWithdraw = sqlite
+      .prepare('SELECT reputation_score FROM user WHERE id = ?')
+      .get(author.userId) as { reputation_score: number };
+
+    expect(authorBeforeWithdraw.reputation_score).toBe(1);
+
+    const withdrawn = await voterClient.cases.vote({ caseId: created.id, value: 0 });
+
+    expect(withdrawn.value).toBe(0);
+    expect(withdrawn.voteScore).toBe(0);
+
+    const voteRowsAfterWithdraw = sqlite
+      .prepare('SELECT value FROM case_votes WHERE case_id = ? AND user_id = ?')
+      .all(created.id, voter.userId);
+
+    expect(voteRowsAfterWithdraw).toHaveLength(0);
+
+    const authorAfterWithdraw = sqlite
+      .prepare('SELECT reputation_score FROM user WHERE id = ?')
+      .get(author.userId) as { reputation_score: number };
+
+    expect(authorAfterWithdraw.reputation_score).toBe(0);
+
+    const afterWithdrawDossier = await voterClient.cases.getBySlug({ slug: created.slug });
+
+    expect(afterWithdrawDossier.viewerVote).toBe(0);
+  });
+
+  it('supports cases.update with FTS5 sync and VIABLE -> EXAMINING demotion on substantive edit', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = createBaseEnv(d1);
+
+    const { server, serverUrl } = await startRpcServer(env);
+
+    activeServers.push(server);
+
+    const author = await createSessionAndKey(
+      env,
+      serverUrl,
+      'upd-author@example.org',
+      'user',
+      sqlite,
+    );
+
+    const other = await createSessionAndKey(
+      env,
+      serverUrl,
+      'upd-other@example.org',
+      'user',
+      sqlite,
+    );
+
+    const mod = await createSessionAndKey(env, serverUrl, 'upd-mod@example.org', 'mod', sqlite);
+
+    const authorClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${author.apiKey}` },
+    });
+
+    const otherClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${other.apiKey}` },
+    });
+
+    const modClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${mod.apiKey}` },
+    });
+
+    const created = await authorClient.cases.create({
+      title: 'Original Invoice Copilot',
+      oneLiner: 'Automate monthly invoice triage for lean finance teams.',
+      targetPersona: 'Agency controllers',
+      category: 'fintech',
+      bodyJson: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Original body copy.' }] }],
+      },
+    });
+
+    const exhibit = await authorClient.exhibits.add({
+      caseId: created.id,
+      signalType: 'USER_COMPLAINT',
+      sourceUrl: 'https://example.com/update-exhibit',
+      excerptText: 'Controllers waste hours matching line items every Friday.',
+    });
+
+    await modClient.exhibits.verify({ exhibitId: exhibit.id, verificationStatus: 'VERIFIED' });
+
+    sqlite.prepare("UPDATE cases SET lifecycle_state = 'VIABLE' WHERE id = ?").run(created.id);
+
+    await expect(
+      otherClient.cases.update({ caseId: created.id, title: 'Hijacked Case Title' }),
+    ).rejects.toThrow(/not permitted/i);
+
+    const unchanged = await authorClient.cases.update({
+      caseId: created.id,
+      title: '  Original Invoice Copilot  ',
+    });
+
+    expect(unchanged.lifecycleState).toBe('VIABLE');
+    expect(unchanged.editedAt).toBeNull();
+
+    const categoryOnly = await authorClient.cases.update({
+      caseId: created.id,
+      category: 'finance-ops',
+    });
+
+    expect(categoryOnly.category).toBe('finance-ops');
+    expect(categoryOnly.lifecycleState).toBe('VIABLE');
+    expect(categoryOnly.editedAt).toBeNull();
+
+    const updated = await authorClient.cases.update({
+      caseId: created.id,
+      title: 'Revised Telemetry Warehouse',
+      bodyJson: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: 'Zirconium pipeline benchmark note.' }],
+          },
+        ],
+      },
+    });
+
+    expect(updated.title).toBe('Revised Telemetry Warehouse');
+    expect(updated.lifecycleState).toBe('EXAMINING');
+    expect(updated.editedAt).not.toBeNull();
+
+    const ftsHits = await authorClient.cases.list({ query: 'Zirconium' });
+
+    expect(ftsHits.items.some((item) => item.id === created.id)).toBe(true);
+
+    const refreshed = await authorClient.cases.getBySlug({ slug: created.slug });
+
+    expect(refreshed.editedAt).toBe(updated.editedAt);
+    expect(refreshed.lifecycleState).toBe('EXAMINING');
+
+    await authorClient.cases.dismiss({ caseId: created.id });
+
+    await expect(
+      modClient.cases.update({ caseId: created.id, title: 'Edit Dismissed Case' }),
+    ).rejects.toThrow(/dismissed|precedent/i);
+
+    const precedentCase = await authorClient.cases.create({
+      title: 'Locked Precedent Case',
+      oneLiner: 'Ensure precedent cases remain immutable after terminal outcome.',
+      targetPersona: 'Builders',
+      category: 'devtools',
+    });
+
+    await modClient.precedents.add({
+      caseId: precedentCase.id,
+      name: 'Shipped Tool',
+      outcome: 'SHIPPED_ACTIVE',
+      summary: 'Already shipped and locked in precedent state.',
+    });
+
+    await expect(
+      modClient.cases.update({ caseId: precedentCase.id, title: 'Edit Precedent Case' }),
+    ).rejects.toThrow(/dismissed|precedent/i);
+  });
+
+  it('persists dismissReason and awards +10 rep only when substantive preconditions hold', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = createBaseEnv(d1);
+
+    const { server, serverUrl } = await startRpcServer(env);
+
+    activeServers.push(server);
+
+    const author = await createSessionAndKey(
+      env,
+      serverUrl,
+      'dsm-author@example.org',
+      'user',
+      sqlite,
+    );
+
+    const mod = await createSessionAndKey(env, serverUrl, 'dsm-mod@example.org', 'mod', sqlite);
+
+    const authorClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${author.apiKey}` },
+    });
+
+    const modClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${mod.apiKey}` },
+    });
+
+    const emptyCase = await authorClient.cases.create({
+      title: 'Empty Case Dismissal',
+      oneLiner: 'Should persist reason without granting honest self-dismiss rep.',
+      targetPersona: 'Founders',
+      category: 'ops',
+    });
+
+    const emptyReason = 'Killed early after private interviews confirmed weak urgency.';
+
+    await authorClient.cases.dismiss({ caseId: emptyCase.id, reason: emptyReason });
+
+    const emptyDossier = await authorClient.cases.getBySlug({ slug: emptyCase.slug });
+
+    expect(emptyDossier.dismissReason).toBe(emptyReason);
+
+    const repAfterEmpty = sqlite
+      .prepare('SELECT reputation_score FROM user WHERE id = ?')
+      .get(author.userId) as { reputation_score: number };
+
+    expect(repAfterEmpty.reputation_score).toBe(0);
+
+    const shortReasonCase = await authorClient.cases.create({
+      title: 'Short Reason Dismissal',
+      oneLiner: 'Has verified exhibit but reason is shorter than 20 chars.',
+      targetPersona: 'Founders',
+      category: 'ops',
+    });
+
+    const shortExh = await authorClient.exhibits.add({
+      caseId: shortReasonCase.id,
+      signalType: 'FIELD_DATA',
+      sourceUrl: 'https://example.com/short-reason',
+      excerptText: 'Evidence exists but dismiss reason is intentionally too brief.',
+    });
+
+    await modClient.exhibits.verify({ exhibitId: shortExh.id, verificationStatus: 'VERIFIED' });
+
+    await authorClient.cases.dismiss({
+      caseId: shortReasonCase.id,
+      reason:
+        'No buyers.\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B',
+    });
+
+    const shortDossier = await authorClient.cases.getBySlug({ slug: shortReasonCase.slug });
+
+    expect(shortDossier.dismissReason).toBe('No buyers.');
+
+    const repAfterShort = sqlite
+      .prepare('SELECT reputation_score FROM user WHERE id = ?')
+      .get(author.userId) as { reputation_score: number };
+
+    expect(repAfterShort.reputation_score).toBe(5);
+
+    const earnedCase = await authorClient.cases.create({
+      title: 'Substantive Self-Dismiss Case',
+      oneLiner: 'Has verified exhibit and detailed falsification reason.',
+      targetPersona: 'Finance leads',
+      category: 'fintech',
+    });
+
+    const earnedExh = await authorClient.exhibits.add({
+      caseId: earnedCase.id,
+      signalType: 'USER_COMPLAINT',
+      sourceUrl: 'https://example.com/earned-dismiss',
+      excerptText: 'Incumbent ERP bundled the feature free after Q2 release.',
+    });
+
+    await modClient.exhibits.verify({ exhibitId: earnedExh.id, verificationStatus: 'VERIFIED' });
+
+    const fullReason = 'Incumbent ERP bundled this workflow at zero cost in Q2 release.';
+
+    await authorClient.cases.dismiss({ caseId: earnedCase.id, reason: fullReason });
+
+    const earnedDossier = await authorClient.cases.getBySlug({ slug: earnedCase.slug });
+
+    expect(earnedDossier.dismissReason).toBe(fullReason);
+
+    const repAfterEarned = sqlite
+      .prepare('SELECT reputation_score FROM user WHERE id = ?')
+      .get(author.userId) as { reputation_score: number };
+
+    expect(repAfterEarned.reputation_score).toBe(20);
+  });
 });
