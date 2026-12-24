@@ -14,6 +14,9 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { cases, challenges, evaluations, exhibits } from '../../db/schema.ts';
 import { runStructuredEvaluation } from '../ai/evaluate.ts';
+import { prepareAiExecution } from '../ai/preflight.ts';
+import { normalizeByokKey, resolveAiProviderConfig } from '../ai/provider.ts';
+import { isFlagEnabled } from '../env.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, publicProcedure } from './context.ts';
@@ -44,9 +47,6 @@ export const evaluationsRouter = {
     .handler(async ({ input, context }) => {
       await enforceScopeAndRateLimit(context, {
         scope: 'cases:write',
-        action: 'eval:persist',
-        limit: 20,
-        windowSeconds: 86_400,
       });
 
       await assertCaseReadable(context.db, input.caseId, context.actor);
@@ -68,6 +68,34 @@ export const evaluationsRouter = {
       if (!caseRow) {
         throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
       }
+
+      const byokApiKey = context.request.headers.get('x-ai-api-key');
+
+      const byokProvider = context.request.headers.get('x-ai-provider');
+
+      const byokModel = context.request.headers.get('x-ai-model');
+
+      const normalizedByok = normalizeByokKey(byokApiKey);
+
+      if (normalizedByok && isFlagEnabled(context.env.ENABLE_AI_EVALUATIONS, true)) {
+        const byokCheck = resolveAiProviderConfig(context.env, {
+          apiKey: normalizedByok,
+          provider: byokProvider,
+          model: byokModel,
+        });
+
+        if (!byokCheck.enabled && byokCheck.reason === 'INVALID_CONFIG') {
+          throw new ORPCError('BAD_REQUEST', {
+            message: 'Invalid BYOK provider or model header.',
+          });
+        }
+      }
+
+      await enforceScopeAndRateLimit(context, {
+        action: 'eval:persist',
+        limit: 20,
+        windowSeconds: 86_400,
+      });
 
       const exhibitRows = await context.db
         .select({
@@ -92,11 +120,22 @@ export const evaluationsRouter = {
         .from(challenges)
         .where(eq(challenges.caseId, input.caseId));
 
-      const byokApiKey = context.request.headers.get('x-ai-api-key');
+      const prepared = await prepareAiExecution({
+        mode: 'evaluate',
+        panelRole: input.panelRole,
+        env: context.env,
+        db: context.db,
+        userId: context.actor.user.id,
+        byokApiKey,
+        byokProvider,
+        byokModel,
+      });
 
-      const byokProvider = context.request.headers.get('x-ai-provider');
-
-      const byokModel = context.request.headers.get('x-ai-model');
+      if (prepared.kind === 'fallback' && prepared.degradedReason === 'INVALID_BYOK') {
+        throw new ORPCError('BAD_REQUEST', {
+          message: 'Invalid BYOK provider or model header.',
+        });
+      }
 
       const result = await runStructuredEvaluation({
         mode: 'evaluate',
@@ -130,6 +169,7 @@ export const evaluationsRouter = {
         byokApiKey,
         byokProvider,
         byokModel,
+        prepared,
       });
 
       const output = result.evaluation;

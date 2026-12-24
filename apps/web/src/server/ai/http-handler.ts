@@ -402,6 +402,12 @@ export async function handleAiEvaluateRequest(
         for (const delta of chunkText(result.assistantText)) {
           writer.write({ type: 'text-delta', id: textId, delta });
         }
+      } else if (result.mode === 'copilot' && result.degraded) {
+        const fallbackNotice = `\n\n---\n\n[Fallback: ${result.degradedReason ?? 'PROVIDER_ERROR'}]\n\n${result.assistantText}`;
+
+        for (const delta of chunkText(fallbackNotice)) {
+          writer.write({ type: 'text-delta', id: textId, delta });
+        }
       }
 
       writer.write({ type: 'text-end', id: textId });

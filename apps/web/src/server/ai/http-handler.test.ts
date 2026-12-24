@@ -511,6 +511,134 @@ describe('POST /api/ai/evaluate and evaluations.trigger', () => {
     expect(failSse).not.toContain(byokKey);
   });
 
+  it('appends heuristic fallback narrative after partial copilot deltas on mid-stream PROVIDER_ERROR', async () => {
+    const { d1 } = createTestD1();
+
+    const byokKey = 'sk-midstream-secret-88888';
+
+    const env = createBaseEnv(d1, { AI_API_KEY: undefined });
+
+    const modelFactory: ModelFactory = () => ({
+      model: new MockLanguageModelV4({
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        doStream: async () => ({
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-start' as const, id: 't1' },
+              { type: 'text-delta' as const, id: 't1', delta: 'Partial copilot answer. ' },
+              {
+                type: 'error' as const,
+                error: new Error(`Stream broke for ${byokKey}`),
+              },
+            ],
+          }),
+        }),
+      }),
+      provider: 'openai',
+      modelId: 'gpt-4o-mini',
+      apiKeySource: 'byok',
+    });
+
+    const serverUrl = await startTestServer(env, modelFactory);
+
+    const actor = await createActor(env, serverUrl, 'midstream-copilot@example.org');
+
+    const res = await fetch(`${serverUrl}/api/ai/evaluate`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': byokKey,
+        'x-ai-provider': 'openai',
+      },
+      body: JSON.stringify({
+        mode: 'copilot',
+        prompt: 'What kills this fastest?',
+        draft: SAMPLE_CASE,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+
+    const sseBody = await res.text();
+
+    expect(sseBody).toContain('Partial copilot answer.');
+    expect(sseBody).toContain('PROVIDER_ERROR');
+    expect(sseBody).toContain('[Fallback: PROVIDER_ERROR]');
+    expect(sseBody).toContain('Copilot review for');
+    expect(sseBody).toContain('Fastest kill test:');
+    expect(sseBody).not.toContain('ScoreBreakdown');
+    expect(sseBody).not.toContain(byokKey);
+  });
+
+  it('rejects invalid BYOK provider or model on evaluations.trigger with BAD_REQUEST without consuming quota or persisting rows', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = createBaseEnv(d1, { AI_API_KEY: undefined });
+
+    const serverUrl = await startTestServer(env);
+
+    const actor = await createActor(env, serverUrl, 'invalid-byok-rpc@example.org');
+
+    const baseClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${actor.apiKey}` },
+    });
+
+    const created = await baseClient.cases.create({
+      title: 'BYOK Guard Case',
+      oneLiner: 'Ensure invalid BYOK headers fail fast on evaluations.trigger.',
+      targetPersona: 'Independent builders',
+      category: 'devtools',
+    });
+
+    const badProviderClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: {
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': 'sk-invalid-provider-test',
+        'x-ai-provider': 'azure',
+      },
+    });
+
+    await expect(
+      badProviderClient.evaluations.trigger({
+        caseId: created.id,
+        panelRole: 'INTAKE_TRIAGE',
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+
+    const badModelClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: {
+        authorization: `Bearer ${actor.apiKey}`,
+        'x-ai-api-key': 'sk-invalid-model-test',
+        'x-ai-provider': 'openai',
+        'x-ai-model': 'bad model name',
+      },
+    });
+
+    await expect(
+      badModelClient.evaluations.trigger({
+        caseId: created.id,
+        panelRole: 'INTAKE_TRIAGE',
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+
+    const evalCount = sqlite
+      .prepare('SELECT COUNT(*) AS count FROM evaluations WHERE case_id = ?')
+      .get(created.id) as { count: number };
+
+    const persistLimitCount = sqlite
+      .prepare('SELECT COUNT(*) AS count FROM rate_limit_buckets WHERE user_id = ? AND action = ?')
+      .get(actor.userId, 'eval:persist') as { count: number };
+
+    expect(evalCount.count).toBe(0);
+
+    expect(persistLimitCount.count).toBe(0);
+  });
+
   it('persists structured OpenUI spec and enforces eval:persist 20/day cap on evaluations.trigger', async () => {
     const { sqlite, d1 } = createTestD1();
 
