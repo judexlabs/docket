@@ -21,6 +21,8 @@ import { Route as ApiAiEvaluateRouteImport } from './routes/api/ai/evaluate'
 import { Route as ApiAiPanelRouteImport } from './routes/api/ai/panel'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiRpcSplatRouteImport } from './routes/api/rpc/$'
+import { Route as CasesSlugExportDotjsonRouteImport } from './routes/cases_/$slug/export[.]json'
+import { Route as CasesSlugExportDotmdRouteImport } from './routes/cases_/$slug/export[.]md'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -82,6 +84,16 @@ const ApiRpcSplatRoute = ApiRpcSplatRouteImport.update({
   path: '/api/rpc/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CasesSlugExportDotjsonRoute = CasesSlugExportDotjsonRouteImport.update({
+  id: '/cases_/$slug/export.json',
+  path: '/cases/$slug/export.json',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CasesSlugExportDotmdRoute = CasesSlugExportDotmdRouteImport.update({
+  id: '/cases_/$slug/export.md',
+  path: '/cases/$slug/export.md',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -96,6 +108,8 @@ export interface FileRoutesByFullPath {
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
+  '/cases/$slug/export.json': typeof CasesSlugExportDotjsonRoute
+  '/cases/$slug/export.md': typeof CasesSlugExportDotmdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -110,6 +124,8 @@ export interface FileRoutesByTo {
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
+  '/cases/$slug/export.json': typeof CasesSlugExportDotjsonRoute
+  '/cases/$slug/export.md': typeof CasesSlugExportDotmdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -125,6 +141,8 @@ export interface FileRoutesById {
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
+  '/cases_/$slug/export.json': typeof CasesSlugExportDotjsonRoute
+  '/cases_/$slug/export.md': typeof CasesSlugExportDotmdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -141,6 +159,8 @@ export interface FileRouteTypes {
     | '/api/ai/panel'
     | '/api/auth/$'
     | '/api/rpc/$'
+    | '/cases/$slug/export.json'
+    | '/cases/$slug/export.md'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -155,6 +175,8 @@ export interface FileRouteTypes {
     | '/api/ai/panel'
     | '/api/auth/$'
     | '/api/rpc/$'
+    | '/cases/$slug/export.json'
+    | '/cases/$slug/export.md'
   id:
     | '__root__'
     | '/'
@@ -169,6 +191,8 @@ export interface FileRouteTypes {
     | '/api/ai/panel'
     | '/api/auth/$'
     | '/api/rpc/$'
+    | '/cases_/$slug/export.json'
+    | '/cases_/$slug/export.md'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -184,6 +208,8 @@ export interface RootRouteChildren {
   ApiAiPanelRoute: typeof ApiAiPanelRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiRpcSplatRoute: typeof ApiRpcSplatRoute
+  CasesSlugExportDotjsonRoute: typeof CasesSlugExportDotjsonRoute
+  CasesSlugExportDotmdRoute: typeof CasesSlugExportDotmdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -272,6 +298,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRpcSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/cases_/$slug/export.json': {
+      id: '/cases_/$slug/export.json'
+      path: '/cases/$slug/export.json'
+      fullPath: '/cases/$slug/export.json'
+      preLoaderRoute: typeof CasesSlugExportDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cases_/$slug/export.md': {
+      id: '/cases_/$slug/export.md'
+      path: '/cases/$slug/export.md'
+      fullPath: '/cases/$slug/export.md'
+      preLoaderRoute: typeof CasesSlugExportDotmdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -288,6 +328,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAiPanelRoute: ApiAiPanelRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiRpcSplatRoute: ApiRpcSplatRoute,
+  CasesSlugExportDotjsonRoute: CasesSlugExportDotjsonRoute,
+  CasesSlugExportDotmdRoute: CasesSlugExportDotmdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

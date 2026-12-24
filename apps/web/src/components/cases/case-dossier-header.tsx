@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { formatUtcDate, lifecycleBadgeVariant, qualityTierLabel } from '@/lib/case/ui.ts';
 import { DismissCaseDialog, EditCaseDialog, HideCaseDialog } from './case-action-dialogs.tsx';
+import { CaseExportMenu } from './case-export-menu.tsx';
 
 interface CaseDossierHeaderProps {
   slug: string;
@@ -119,6 +120,8 @@ export function CaseDossierHeader(props: CaseDossierHeaderProps) {
                 <ArrowBigDown className="size-4" aria-hidden="true" />
               </Button>
             </div>
+
+            <CaseExportMenu slug={props.slug} />
 
             {props.canEdit ? (
               <EditCaseDialog
