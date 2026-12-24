@@ -9,7 +9,7 @@ export interface McpRuntimeConfig {
   apiKey?: string;
 }
 
-class DocketRpcError extends Error {
+export class DocketRpcError extends Error {
   readonly status: number;
 
   constructor(status: number, message: string) {

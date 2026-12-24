@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'vite-plus/test';
 import { createDocketMcpServer } from './server.ts';
 
@@ -345,6 +346,42 @@ describe('local stdio @judexlabs/docket-mcp extensions, resources, and prompts',
       await client.close();
 
       await server.close();
+    }
+  });
+
+  it('maps only 404 to -32002 in resources/read and returns InternalError for 429/500', async () => {
+    const cases = [
+      { uri: 'docket://case/missing', status: 404, expectedCode: -32002 },
+      { uri: 'docket://kill-log/recent', status: 429, expectedCode: ErrorCode.InternalError },
+      { uri: 'docket://case/boom', status: 500, expectedCode: ErrorCode.InternalError },
+    ];
+
+    for (const item of cases) {
+      const { client, server } = await connectPair({
+        apiUrl: 'https://docket.judexlabs.com',
+        apiKey: undefined,
+        fetchImpl: createFakeFetch(() =>
+          Response.json({ message: `HTTP ${item.status} failure` }, { status: item.status }),
+        ),
+      });
+
+      try {
+        let caught: unknown = null;
+
+        try {
+          await client.readResource({ uri: item.uri });
+        } catch (error) {
+          caught = error;
+        }
+
+        expect(caught).toBeInstanceOf(McpError);
+
+        expect((caught as McpError).code).toBe(item.expectedCode);
+      } finally {
+        await client.close();
+
+        await server.close();
+      }
     }
   });
 });

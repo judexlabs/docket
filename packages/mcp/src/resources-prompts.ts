@@ -10,7 +10,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { ZodError } from 'zod';
-import { type McpRuntimeConfig, createRpcCaller } from './config.ts';
+import { DocketRpcError, type McpRuntimeConfig, createRpcCaller } from './config.ts';
 import { PROMPT_SCHEMAS } from './schemas.ts';
 import { spotlightCaseRow } from './tool-defs.ts';
 
@@ -164,7 +164,12 @@ export function registerDocketResourcesAndPrompts(
 
       const message = error instanceof Error ? error.message : 'Failed to read resource.';
 
-      throw new McpError(RESOURCE_NOT_FOUND_CODE, redactSecret(message, config.apiKey));
+      const code =
+        error instanceof DocketRpcError && error.status === 404
+          ? RESOURCE_NOT_FOUND_CODE
+          : ErrorCode.InternalError;
+
+      throw new McpError(code, redactSecret(message, config.apiKey));
     }
   });
 
