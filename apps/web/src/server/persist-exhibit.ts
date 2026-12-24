@@ -24,6 +24,10 @@ export async function persistExhibitVerificationResult(
       httpStatus: input.result.httpStatus,
       ...(preserveOriginalHash ? {} : { snapshotSha256: input.result.snapshotSha256 }),
       r2SnapshotKey: input.result.r2SnapshotKey,
+      excerptMatchStatus: input.result.excerptMatchStatus,
+      excerptMatchScore: input.result.excerptMatchScore,
+      fetchedPreview: input.result.fetchedPreview,
+      verificationNote: input.result.verificationNote,
       verifiedAt: input.result.verificationStatus === 'VERIFIED' ? nowMs : null,
     })
     .where(and(eq(exhibits.id, input.exhibitId), eq(exhibits.verificationStatus, 'PENDING')))

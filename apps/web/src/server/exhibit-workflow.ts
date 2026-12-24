@@ -1,5 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
+import { eq } from 'drizzle-orm';
 import { createDb } from '../db/index.ts';
+import { exhibits } from '../db/schema.ts';
 import type { DocketEnv } from './env.ts';
 import { verifyExhibitUrl } from './exhibit-fetcher.ts';
 import { persistExhibitVerificationResult } from './persist-exhibit.ts';
@@ -29,6 +31,12 @@ export class ExhibitVerificationWorkflow extends WorkflowEntrypoint<
       async () => {
         const db = createDb(this.env.DB);
 
+        const [exhibitRow] = await db
+          .select({ excerptText: exhibits.excerptText })
+          .from(exhibits)
+          .where(eq(exhibits.id, exhibitId))
+          .limit(1);
+
         return verifyExhibitUrl(url, {
           db,
           bucket: this.env.EXHIBITS_BUCKET,
@@ -37,6 +45,7 @@ export class ExhibitVerificationWorkflow extends WorkflowEntrypoint<
           userId,
           caseId,
           exhibitId,
+          submittedExcerpt: exhibitRow?.excerptText,
         });
       },
     );

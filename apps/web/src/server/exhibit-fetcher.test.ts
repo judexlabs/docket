@@ -433,12 +433,27 @@ describe('verifyExhibitUrl', () => {
     expect(cachedRows).toHaveLength(0);
   });
 
-  it('gates browser runs at concurrency <= 2 and reports native Fetcher without renderText', async () => {
+  it('gates browser runs at concurrency <= 2 and reports non-adapter objects as unavailable', async () => {
     const { d1 } = createTestD1();
 
     const db = createDb(d1);
 
     const nowMs = Date.UTC(2026, 11, 21, 17, 0, 0);
+
+    const unavailable = await verifyExhibitUrl('https://example.com/unsupported-browser', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+      browser: {},
+      nowMs,
+      fetchFn: async () =>
+        new Response('<html><body>Short</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+
+    expect(unavailable.source).toBe('fetch');
+    expect(unavailable.degradedReason).toBe('BROWSER_ADAPTER_UNAVAILABLE');
 
     const nativeFetcher = {
       async fetch() {
@@ -446,7 +461,7 @@ describe('verifyExhibitUrl', () => {
       },
     };
 
-    const unavailable = await verifyExhibitUrl('https://example.com/native-browser', {
+    const failingFetcher = await verifyExhibitUrl('https://example.com/native-browser', {
       db,
       env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
       browser: nativeFetcher,
@@ -458,8 +473,8 @@ describe('verifyExhibitUrl', () => {
         }),
     });
 
-    expect(unavailable.source).toBe('fetch');
-    expect(unavailable.degradedReason).toBe('BROWSER_ADAPTER_UNAVAILABLE');
+    expect(failingFetcher.source).toBe('fetch');
+    expect(failingFetcher.degradedReason).toBe('Browser run failed; degraded to HTTP fetch.');
 
     let inFlight = 0;
 
@@ -582,6 +597,11 @@ describe('verifyExhibitUrl', () => {
         snapshotSha256: emptyHash,
         excerptText: '',
         verificationStatus: 'UNVERIFIED',
+        excerptMatchStatus: 'UNCHECKED',
+        excerptMatchScore: null,
+        fetchedPreview: null,
+        verificationNote: 'HTTP_404',
+        fetchSource: 'fetch',
         r2SnapshotKey: null,
         source: 'fetch',
       },
@@ -607,6 +627,11 @@ describe('verifyExhibitUrl', () => {
         snapshotSha256: emptyHash,
         excerptText: '',
         verificationStatus: 'UNVERIFIED',
+        excerptMatchStatus: 'UNCHECKED',
+        excerptMatchScore: null,
+        fetchedPreview: null,
+        verificationNote: 'URL_BLOCKED',
+        fetchSource: 'fetch',
         r2SnapshotKey: null,
         source: 'blocked',
         degradedReason: 'Blocked redirect.',
@@ -622,5 +647,287 @@ describe('verifyExhibitUrl', () => {
 
     expect(errorRow.verification_status).toBe('UNVERIFIED');
     expect(errorRow.snapshot_sha256).toBe(originalHash);
+  });
+
+  it('marks HTTP 200 with fabricated excerpt as MISMATCH and UNVERIFIED with preview', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const pageBody = longText('Actual documentation describes CLI installation steps only.', 280);
+
+    const result = await verifyExhibitUrl('https://example.com/docs-mismatch', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'false' }),
+      submittedExcerpt: 'Totally fabricated quote claiming ten million paying enterprise teams.',
+      fetchFn: async () =>
+        new Response(`<html><body><main><p>${pageBody}</p></main></body></html>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+    });
+
+    expect(result.httpStatus).toBe(200);
+    expect(result.excerptMatchStatus).toBe('MISMATCH');
+    expect(result.excerptMatchScore).not.toBeNull();
+    expect(result.verificationStatus).toBe('UNVERIFIED');
+    expect(result.verificationNote).toBe('EXCERPT_MISMATCH');
+    expect(result.fetchedPreview).toContain('Actual documentation describes CLI installation');
+    expect(result.fetchedPreview!.length).toBeLessThanOrEqual(600);
+    expect(result.fetchSource).toBe('fetch');
+  });
+
+  it('verifies HTTP 200 exhibits when submitted excerpt is EXACT or PARTIAL', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const quote = 'Teams repeatedly lose CI minutes waiting on brittle screenshot flakiness.';
+
+    const pageBody = `Overview section. ${quote} ${longText('More surrounding context', 220)}`;
+
+    const exact = await verifyExhibitUrl('https://example.com/docs-exact', {
+      db,
+      env: makeEnv(d1),
+      submittedExcerpt: quote,
+      fetchFn: async () =>
+        new Response(`<html><body><p>${pageBody}</p></body></html>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+    });
+
+    expect(exact.excerptMatchStatus).toBe('EXACT');
+    expect(exact.excerptMatchScore).toBe(1);
+    expect(exact.verificationStatus).toBe('VERIFIED');
+    expect(exact.verificationNote).toBeNull();
+
+    const partial = await verifyExhibitUrl('https://example.com/docs-partial', {
+      db,
+      env: makeEnv(d1),
+      submittedExcerpt: 'Teams lose CI minutes waiting on screenshot flakiness.',
+      fetchFn: async () =>
+        new Response(`<html><body><p>${pageBody}</p></body></html>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+    });
+
+    expect(partial.excerptMatchStatus).toBe('PARTIAL');
+    expect(partial.excerptMatchScore).toBeGreaterThanOrEqual(0.72);
+    expect(partial.verificationStatus).toBe('VERIFIED');
+    expect(partial.verificationNote).toBeNull();
+  });
+
+  it('escalates L1 MISMATCH (>= 200 shell chars) to L2 browser, caches 16000 chars as browser, and skips re-escalation', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    seedUser(sqlite, 'u_escalate');
+
+    const db = createDb(d1);
+
+    const nowMs = Date.UTC(2026, 11, 24, 10, 0, 0);
+
+    const deepExcerpt = 'Enterprise tier requires annual invoicing and disables self-serve export.';
+
+    const shellHtml = `<html><body><header>${longText('Sign in Navigation Menu Search Pricing Docs Footer Copyright', 280)}</header><div id="root"></div></body></html>`;
+
+    const renderedPage = `${'A'.repeat(12_000)} ${deepExcerpt} ${'B'.repeat(6_000)}`;
+
+    let browserCalls = 0;
+
+    const first = await verifyExhibitUrl('https://example.com/spa-pricing', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+      userId: 'u_escalate',
+      nowMs,
+      submittedExcerpt: deepExcerpt,
+      fetchFn: async () =>
+        new Response(shellHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      browser: {
+        async renderText() {
+          browserCalls += 1;
+
+          return renderedPage;
+        },
+      },
+    });
+
+    expect(browserCalls).toBe(1);
+    expect(first.source).toBe('browser');
+    expect(first.fetchSource).toBe('browser');
+    expect(first.excerptMatchStatus).toBe('EXACT');
+    expect(first.verificationStatus).toBe('VERIFIED');
+
+    const cachedRows = await db.select().from(exhibitUrlCache);
+
+    expect(cachedRows).toHaveLength(1);
+    expect(cachedRows[0]!.fetchSource).toBe('browser');
+    expect(cachedRows[0]!.excerptPreview.length).toBe(16_000);
+    expect(cachedRows[0]!.excerptPreview).toContain(deepExcerpt);
+
+    const second = await verifyExhibitUrl('https://example.com/spa-pricing', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+      userId: 'u_escalate',
+      nowMs: nowMs + 10_000,
+      submittedExcerpt: 'Completely absent sentence never rendered on this page.',
+      fetchFn: async () => {
+        throw new Error('fetchFn should not run on cache hit');
+      },
+      browser: {
+        async renderText() {
+          browserCalls += 1;
+
+          return renderedPage;
+        },
+      },
+    });
+
+    expect(browserCalls).toBe(1);
+    expect(second.source).toBe('cache');
+    expect(second.fetchSource).toBe('browser');
+    expect(second.excerptMatchStatus).toBe('MISMATCH');
+    expect(second.verificationStatus).toBe('UNVERIFIED');
+    expect(second.verificationNote).toBe('EXCERPT_MISMATCH');
+  });
+
+  it('upgrades a cached fetch row on MISMATCH to L2 browser once within budget', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    seedUser(sqlite, 'u_upgrade');
+
+    const db = createDb(d1);
+
+    const nowMs = Date.UTC(2026, 11, 24, 11, 0, 0);
+
+    const checked = validateExhibitUrl('https://example.com/cached-shell');
+
+    expect(checked.ok).toBe(true);
+
+    if (!checked.ok) {
+      return;
+    }
+
+    await db.insert(exhibitUrlCache).values({
+      normalizedUrlHash: checked.urlHash,
+      normalizedUrl: checked.normalizedUrl,
+      httpStatus: 200,
+      snapshotSha256: await sha256Hex('shell'),
+      excerptPreview: longText('Navigation header only shell content', 240),
+      verificationStatus: 'VERIFIED',
+      fetchSource: 'fetch',
+      expiresAt: nowMs + 60_000,
+      createdAt: nowMs - 60_000,
+    });
+
+    const targetExcerpt = 'Hydrated forum post confirming users abandoned migration.';
+
+    let browserCalls = 0;
+
+    const upgraded = await verifyExhibitUrl('https://example.com/cached-shell', {
+      db,
+      env: makeEnv(d1, { ENABLE_BROWSER_RUN: 'true', MAX_DAILY_BROWSER_RUNS: '10' }),
+      userId: 'u_upgrade',
+      nowMs,
+      submittedExcerpt: targetExcerpt,
+      fetchFn: async () => {
+        throw new Error('fetchFn should not run on cache upgrade');
+      },
+      browser: {
+        async renderText() {
+          browserCalls += 1;
+
+          return `Forum thread body. ${targetExcerpt} End of thread.`;
+        },
+      },
+    });
+
+    expect(browserCalls).toBe(1);
+    expect(upgraded.source).toBe('browser');
+    expect(upgraded.fetchSource).toBe('browser');
+    expect(upgraded.excerptMatchStatus).toBe('EXACT');
+    expect(upgraded.verificationStatus).toBe('VERIFIED');
+
+    const [updatedCache] = await db.select().from(exhibitUrlCache);
+
+    expect(updatedCache?.fetchSource).toBe('browser');
+    expect(updatedCache?.excerptPreview).toContain(targetExcerpt);
+  });
+
+  it('persists excerptMatchStatus, excerptMatchScore, fetchedPreview, and verificationNote', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    seedUser(sqlite, 'u_persist');
+
+    const db = createDb(d1);
+
+    const nowMs = Date.UTC(2026, 11, 24, 12, 0, 0);
+
+    sqlite
+      .prepare(
+        `INSERT INTO cases (
+           id, slug, author_id, title, one_liner, target_persona, category,
+           body_json, body_text, lifecycle_state, quality_tier, heat_score,
+           created_at, updated_at
+         ) VALUES ('c_match', 'c-match', 'u_persist', 'Match Persist Case', 'Persist excerpt grounding fields.', 'Teams', 'dev', '{"type":"doc","content":[]}', 'body', 'FILED', 'UNVERIFIED', 0, ?, ?)`,
+      )
+      .run(nowMs, nowMs);
+
+    sqlite
+      .prepare(
+        `INSERT INTO exhibits (
+           id, case_id, author_id, signal_type, source_url, excerpt_text,
+           snapshot_sha256, verification_status, captured_at, created_at
+         ) VALUES ('ex_mismatch', 'c_match', 'u_persist', 'USER_COMPLAINT', 'https://example.com/m', 'Fake quote', ?, 'PENDING', ?, ?)`,
+      )
+      .run(await sha256Hex('Fake quote'), nowMs, nowMs);
+
+    const outcome = await persistExhibitVerificationResult(db, {
+      exhibitId: 'ex_mismatch',
+      caseId: 'c_match',
+      result: {
+        normalizedUrl: 'https://example.com/m',
+        normalizedUrlHash: await sha256Hex('https://example.com/m'),
+        httpStatus: 200,
+        snapshotSha256: await sha256Hex('Real page body'),
+        excerptText: 'Real page body',
+        verificationStatus: 'UNVERIFIED',
+        excerptMatchStatus: 'MISMATCH',
+        excerptMatchScore: 0.125,
+        fetchedPreview: 'Real page body preview',
+        verificationNote: 'EXCERPT_MISMATCH',
+        fetchSource: 'fetch',
+        r2SnapshotKey: null,
+        source: 'fetch',
+      },
+      nowMs: nowMs + 1000,
+    });
+
+    expect(outcome.updated).toBe(true);
+
+    const persisted = sqlite
+      .prepare(
+        `SELECT verification_status, excerpt_match_status, excerpt_match_score, fetched_preview, verification_note
+         FROM exhibits WHERE id = 'ex_mismatch'`,
+      )
+      .get() as {
+      verification_status: string;
+      excerpt_match_status: string;
+      excerpt_match_score: number;
+      fetched_preview: string;
+      verification_note: string;
+    };
+
+    expect(persisted).toEqual({
+      verification_status: 'UNVERIFIED',
+      excerpt_match_status: 'MISMATCH',
+      excerpt_match_score: 0.125,
+      fetched_preview: 'Real page body preview',
+      verification_note: 'EXCERPT_MISMATCH',
+    });
   });
 });

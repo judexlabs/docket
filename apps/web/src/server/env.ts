@@ -1,4 +1,4 @@
-import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
+import type { D1Database, Fetcher, R2Bucket } from '@cloudflare/workers-types';
 import {
   getPublicSocialProviders,
   type PublicSocialProvider,
@@ -8,7 +8,7 @@ import {
 export interface DocketEnv {
   DB: D1Database;
   EXHIBITS_BUCKET?: R2Bucket;
-  BROWSER?: unknown;
+  BROWSER?: Fetcher;
   EXHIBIT_WORKFLOW?: unknown;
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL?: string;
