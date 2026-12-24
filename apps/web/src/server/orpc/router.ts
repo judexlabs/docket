@@ -5,6 +5,7 @@ import { commentsRouter } from './comments.ts';
 import { evaluationsRouter } from './evaluations.ts';
 import { exhibitsRouter } from './exhibits.ts';
 import { precedentsRouter } from './precedents.ts';
+import { usersRouter } from './users.ts';
 
 export const appRouter = {
   cases: casesRouter,
@@ -14,6 +15,7 @@ export const appRouter = {
   precedents: precedentsRouter,
   evaluations: evaluationsRouter,
   apiKeys: apiKeysRouter,
+  users: usersRouter,
 };
 
 export type AppRouter = typeof appRouter;

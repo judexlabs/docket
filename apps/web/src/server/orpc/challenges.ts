@@ -14,8 +14,23 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { cases, challenges, exhibits } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
+import { awardChallengeReputation } from '../reputation.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure } from './context.ts';
+
+function parseLinkedExhibitIds(raw: string) {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!Array.isArray(parsed)) {
+      return [] as string[];
+    }
+
+    return parsed.filter((item): item is string => typeof item === 'string' && item.length > 0);
+  } catch {
+    return [] as string[];
+  }
+}
 
 async function syncCaseStateAfterChallenge(
   db: Parameters<typeof recomputeCaseAggregates>[0],
@@ -193,6 +208,46 @@ export const challengesRouter = {
 
       await syncCaseStateAfterChallenge(context.db, challengeRow.caseId, nowMs);
 
+      const [caseRow] = await context.db
+        .select({ authorId: cases.authorId })
+        .from(cases)
+        .where(eq(cases.id, challengeRow.caseId))
+        .limit(1);
+
+      if (caseRow) {
+        let hasVerifiedLinkedExhibit = false;
+
+        if (challengeRow.basis === 'EVIDENCE') {
+          const linkedIds = parseLinkedExhibitIds(challengeRow.linkedExhibitIdsJson);
+
+          if (linkedIds.length > 0) {
+            const verifiedRows = await context.db
+              .select({ id: exhibits.id })
+              .from(exhibits)
+              .where(
+                and(
+                  eq(exhibits.caseId, challengeRow.caseId),
+                  inArray(exhibits.id, linkedIds),
+                  eq(exhibits.verificationStatus, 'VERIFIED'),
+                ),
+              )
+              .limit(1);
+
+            hasVerifiedLinkedExhibit = verifiedRows.length > 0;
+          }
+        }
+
+        await awardChallengeReputation(context.db, {
+          challengeId: challengeRow.id,
+          challengerId: challengeRow.authorId,
+          caseAuthorId: caseRow.authorId,
+          kind: 'ADDRESSED',
+          hasVerifiedLinkedExhibit,
+          basis: challengeRow.basis as ChallengeBasis,
+          nowMs,
+        });
+      }
+
       return updated;
     }),
 
@@ -258,6 +313,24 @@ export const challengesRouter = {
       }
 
       await syncCaseStateAfterChallenge(context.db, challengeRow.caseId, nowMs);
+
+      const [caseRow] = await context.db
+        .select({ authorId: cases.authorId })
+        .from(cases)
+        .where(eq(cases.id, challengeRow.caseId))
+        .limit(1);
+
+      if (caseRow) {
+        await awardChallengeReputation(context.db, {
+          challengeId: challengeRow.id,
+          challengerId: challengeRow.authorId,
+          caseAuthorId: caseRow.authorId,
+          kind: 'CONFIRMED_FATAL',
+          hasVerifiedLinkedExhibit: false,
+          basis: challengeRow.basis as ChallengeBasis,
+          nowMs,
+        });
+      }
 
       return updated;
     }),

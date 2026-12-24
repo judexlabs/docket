@@ -7,10 +7,11 @@ import {
   sanitizeTiptapDoc,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { caseVotes, cases } from '../../db/schema.ts';
+import { caseVotes, cases, challenges, evaluations } from '../../db/schema.ts';
 import { readCaseTransitionCounts, recomputeCaseAggregates } from '../case-aggregates.ts';
+import { awardHonestSelfDismissReputation, syncCaseVoteReputation } from '../reputation.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { casesReadProcedures } from './cases-read.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, requireModOrAdmin } from './context.ts';
@@ -231,6 +232,34 @@ export const casesRouter = {
 
       await recomputeCaseAggregates(context.db, caseRow.id, nowMs);
 
+      if (context.actor.user.id === caseRow.authorId) {
+        const [evalRows, externalChallengeRows] = await Promise.all([
+          context.db
+            .select({ id: evaluations.id })
+            .from(evaluations)
+            .where(eq(evaluations.caseId, caseRow.id))
+            .limit(1),
+          context.db
+            .select({ id: challenges.id })
+            .from(challenges)
+            .where(
+              and(eq(challenges.caseId, caseRow.id), ne(challenges.authorId, caseRow.authorId)),
+            )
+            .limit(1),
+        ]);
+
+        await awardHonestSelfDismissReputation(context.db, {
+          caseId: caseRow.id,
+          authorId: caseRow.authorId,
+          dismissReason: '',
+          hasSubstantiveActivity:
+            counts.verifiedExhibitCount >= 1 ||
+            evalRows.length >= 1 ||
+            externalChallengeRows.length >= 1,
+          nowMs,
+        });
+      }
+
       return updated;
     }),
 
@@ -331,6 +360,23 @@ export const casesRouter = {
 
       await assertCaseReadable(context.db, input.caseId, context.actor);
 
+      const [caseRows, prevVoteRows] = await Promise.all([
+        context.db
+          .select({ authorId: cases.authorId })
+          .from(cases)
+          .where(eq(cases.id, input.caseId))
+          .limit(1),
+        context.db
+          .select({ value: caseVotes.value })
+          .from(caseVotes)
+          .where(
+            and(eq(caseVotes.caseId, input.caseId), eq(caseVotes.userId, context.actor.user.id)),
+          )
+          .limit(1),
+      ]);
+
+      const prevVote = (prevVoteRows[0]?.value ?? 0) as -1 | 0 | 1;
+
       const nowMs = Date.now();
 
       await context.db
@@ -347,6 +393,17 @@ export const casesRouter = {
         });
 
       const aggregates = await recomputeCaseAggregates(context.db, input.caseId, nowMs);
+
+      if (caseRows[0]) {
+        await syncCaseVoteReputation(context.db, {
+          caseId: input.caseId,
+          caseAuthorId: caseRows[0].authorId,
+          voterId: context.actor.user.id,
+          prevVote,
+          nextVote: input.value,
+          nowMs,
+        });
+      }
 
       return {
         caseId: input.caseId,

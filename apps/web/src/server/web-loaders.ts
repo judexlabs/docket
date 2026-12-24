@@ -24,6 +24,10 @@ const SlugInputSchema = z.object({
   slug: z.string().min(1).max(200),
 });
 
+const HandleInputSchema = z.object({
+  handle: z.string().min(1).max(64),
+});
+
 async function buildServerRpcBundle() {
   const [
     { env },
@@ -97,6 +101,20 @@ export const loadCaseBySlug = createServerFn({ method: 'GET' })
       return { found: true as const, dossier, viewer };
     } catch {
       return { found: false as const, dossier: null, viewer };
+    }
+  });
+
+export const loadUserProfile = createServerFn({ method: 'GET' })
+  .validator(HandleInputSchema)
+  .handler(async ({ data }) => {
+    const { client, viewer } = await buildServerRpcBundle();
+
+    try {
+      const profile = await client.users.getByHandle({ handle: data.handle });
+
+      return { found: true as const, profile, viewer };
+    } catch {
+      return { found: false as const, profile: null, viewer };
     }
   });
 

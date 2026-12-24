@@ -11,6 +11,7 @@ import { exhibits } from '../../db/schema.ts';
 import { tryConsumeDailyBudget } from '../budgets.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { parsePositiveInt } from '../env.ts';
+import { syncExhibitVerificationReputation } from '../reputation.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import {
   enforceScopeAndRateLimit,
@@ -159,6 +160,13 @@ export const exhibitsRouter = {
         .returning();
 
       await recomputeCaseAggregates(context.db, existing.caseId, nowMs);
+
+      await syncExhibitVerificationReputation(context.db, {
+        exhibitId: existing.id,
+        authorId: existing.authorId,
+        verified: input.verificationStatus === 'VERIFIED',
+        nowMs,
+      });
 
       return updated!;
     }),
