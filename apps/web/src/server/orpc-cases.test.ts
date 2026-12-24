@@ -481,11 +481,13 @@ describe('oRPC API routers and HTTP security guards', () => {
     });
 
     expect(precedent.outcome).toBe('SHIPPED_ACTIVE');
+    expect(precedent.verificationStatus).toBe('PENDING');
 
     const refreshed = await apiKeyClient.cases.getBySlug({ slug: created.slug });
 
     expect(refreshed.lifecycleState).toBe('FILED');
-    expect(refreshed.qualityTier).toBe('PRECEDENT_BACKED');
+    expect(refreshed.qualityTier).toBe('UNVERIFIED');
+    expect(refreshed.precedentCount).toBe(0);
     expect(refreshed.comments).toHaveLength(2);
 
     await expect(apiKeyClient.apiKeys.list({})).rejects.toThrow(/session/i);

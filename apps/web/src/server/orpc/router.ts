@@ -4,6 +4,7 @@ import { challengesRouter } from './challenges.ts';
 import { commentsRouter } from './comments.ts';
 import { evaluationsRouter } from './evaluations.ts';
 import { exhibitsRouter } from './exhibits.ts';
+import { moderationRouter } from './moderation.ts';
 import { precedentsRouter } from './precedents.ts';
 import { usersRouter } from './users.ts';
 
@@ -13,6 +14,7 @@ export const appRouter = {
   challenges: challengesRouter,
   comments: commentsRouter,
   precedents: precedentsRouter,
+  moderation: moderationRouter,
   evaluations: evaluationsRouter,
   apiKeys: apiKeysRouter,
   users: usersRouter,

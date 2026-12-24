@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { DocketDb } from '../../db/index.ts';
 import { challenges, comments, evaluations, exhibits, precedents, user } from '../../db/schema.ts';
 import { spotlightFullCase } from './tool-defs.ts';
@@ -145,7 +145,9 @@ export async function hydratePublicCasesBatch(
         })
         .from(precedents)
         .innerJoin(user, eq(precedents.authorId, user.id))
-        .where(inArray(precedents.caseId, caseIds))
+        .where(
+          and(inArray(precedents.caseId, caseIds), ne(precedents.verificationStatus, 'REJECTED')),
+        )
         .orderBy(desc(precedents.createdAt))
         .limit(rowCap),
     ]);

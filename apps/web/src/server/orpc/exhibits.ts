@@ -159,6 +159,7 @@ export const exhibitsRouter = {
         .set({
           verificationStatus: input.verificationStatus,
           httpStatus: input.httpStatus ?? existing.httpStatus,
+          verificationNote: 'MOD_OVERRIDE',
           verifiedAt: input.verificationStatus === 'VERIFIED' ? nowMs : null,
         })
         .where(

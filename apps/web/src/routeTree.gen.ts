@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ModRouteImport } from './routes/mod'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SubmitRouteImport } from './routes/submit'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
@@ -23,6 +24,11 @@ import { Route as ApiRpcSplatRouteImport } from './routes/api/rpc/$'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ModRoute = ModRouteImport.update({
+  id: '/mod',
+  path: '/mod',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -73,6 +79,7 @@ const ApiRpcSplatRoute = ApiRpcSplatRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/mod': typeof ModRoute
   '/sign-in': typeof SignInRoute
   '/submit': typeof SubmitRoute
   '/api/mcp': typeof ApiMcpRoute
@@ -85,6 +92,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/mod': typeof ModRoute
   '/sign-in': typeof SignInRoute
   '/submit': typeof SubmitRoute
   '/api/mcp': typeof ApiMcpRoute
@@ -98,6 +106,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/mod': typeof ModRoute
   '/sign-in': typeof SignInRoute
   '/submit': typeof SubmitRoute
   '/api/mcp': typeof ApiMcpRoute
@@ -112,6 +121,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/mod'
     | '/sign-in'
     | '/submit'
     | '/api/mcp'
@@ -124,6 +134,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/mod'
     | '/sign-in'
     | '/submit'
     | '/api/mcp'
@@ -136,6 +147,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/mod'
     | '/sign-in'
     | '/submit'
     | '/api/mcp'
@@ -149,6 +161,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ModRoute: typeof ModRoute
   SignInRoute: typeof SignInRoute
   SubmitRoute: typeof SubmitRoute
   ApiMcpRoute: typeof ApiMcpRoute
@@ -167,6 +180,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mod': {
+      id: '/mod'
+      path: '/mod'
+      fullPath: '/mod'
+      preLoaderRoute: typeof ModRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -237,6 +257,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ModRoute: ModRoute,
   SignInRoute: SignInRoute,
   SubmitRoute: SubmitRoute,
   ApiMcpRoute: ApiMcpRoute,

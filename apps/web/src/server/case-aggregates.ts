@@ -4,6 +4,7 @@ import {
   type ChallengeStatus,
   type KillCriterion,
   type PrecedentOutcome,
+  type PrecedentVerificationStatus,
   type ScoreDimensions,
   type VerificationStatus,
   computeCaseScores,
@@ -149,7 +150,10 @@ export async function recomputeCaseAggregates(db: DocketDb, caseId: string, nowM
         .where(eq(evaluations.caseId, caseId))
         .orderBy(asc(evaluations.createdAt)),
       db
-        .select({ outcome: precedents.outcome })
+        .select({
+          outcome: precedents.outcome,
+          verificationStatus: precedents.verificationStatus,
+        })
         .from(precedents)
         .where(eq(precedents.caseId, caseId)),
       db
@@ -176,6 +180,10 @@ export async function recomputeCaseAggregates(db: DocketDb, caseId: string, nowM
 
   const commentCount = Number(commentCountRows[0]?.count ?? 0);
 
+  const verifiedPrecedentCount = precedentRows.filter(
+    (row) => row.verificationStatus === 'VERIFIED',
+  ).length;
+
   const computed = computeCaseScores({
     exhibits: exhibitRows.map((row) => ({
       verificationStatus: row.verificationStatus as VerificationStatus,
@@ -188,6 +196,7 @@ export async function recomputeCaseAggregates(db: DocketDb, caseId: string, nowM
     evaluations: parsedEvaluations,
     precedents: precedentRows.map((row) => ({
       outcome: row.outcome as PrecedentOutcome,
+      verificationStatus: row.verificationStatus as PrecedentVerificationStatus,
     })),
     voteScore,
     createdAtSec: Math.floor(caseRow.createdAt / 1000),
@@ -202,7 +211,7 @@ export async function recomputeCaseAggregates(db: DocketDb, caseId: string, nowM
       verifiedExhibitCount: computed.verifiedExhibitCount,
       challengeCount: challengeRows.length,
       commentCount,
-      precedentCount: precedentRows.length,
+      precedentCount: verifiedPrecedentCount,
       voteScore,
       qualityTier: computed.qualityTier,
       scoreComposite: computed.composite,

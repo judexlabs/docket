@@ -1,5 +1,5 @@
 import { ORPCError } from '@orpc/server';
-import { and, asc, desc, eq, getTableColumns, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   caseVotes,
@@ -233,6 +233,18 @@ export const casesReadProcedures = {
         throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
       }
 
+      const precedentVisibility = isMod
+        ? eq(precedents.caseId, caseRow.id)
+        : context.actor
+          ? and(
+              eq(precedents.caseId, caseRow.id),
+              or(
+                ne(precedents.verificationStatus, 'REJECTED'),
+                eq(precedents.authorId, context.actor.user.id),
+              ),
+            )
+          : and(eq(precedents.caseId, caseRow.id), ne(precedents.verificationStatus, 'REJECTED'));
+
       const [exhibitRows, challengeRows, evaluationRows, commentRows, precedentRows] =
         await Promise.all([
           context.db
@@ -288,7 +300,7 @@ export const casesReadProcedures = {
             })
             .from(precedents)
             .innerJoin(user, eq(precedents.authorId, user.id))
-            .where(eq(precedents.caseId, caseRow.id))
+            .where(precedentVisibility)
             .orderBy(desc(precedents.createdAt))
             .limit(MAX_PAGE_LIMIT),
         ]);
