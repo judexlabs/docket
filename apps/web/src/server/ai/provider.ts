@@ -196,16 +196,6 @@ export function resolveAiProviderConfig(
   const tierModel =
     tier === 'fast' ? env.AI_MODEL_FAST : tier === 'panel' ? env.AI_MODEL_PANEL : undefined;
 
-  const apiKey = nonEmpty(tierApiKey) ?? nonEmpty(env.AI_API_KEY);
-
-  if (!apiKey) {
-    return {
-      enabled: false,
-      reason: 'NO_API_KEY',
-      apiKeySource: 'none',
-    } satisfies ProviderConfigResult;
-  }
-
   const baseRawProvider = nonEmpty(env.AI_PROVIDER)?.toLowerCase() ?? null;
 
   const normalizedTierProvider = nonEmpty(tierProvider)?.toLowerCase() ?? null;
@@ -216,7 +206,21 @@ export function resolveAiProviderConfig(
   const tierOverridesProvider =
     normalizedTierProvider !== null && normalizedTierProvider !== implicitBaseProvider;
 
-  const rawBaseUrl = nonEmpty(tierBaseUrl) ?? (tierOverridesProvider ? undefined : env.AI_BASE_URL);
+  const explicitTierBaseUrl = nonEmpty(tierBaseUrl);
+
+  const apiKey =
+    nonEmpty(tierApiKey) ??
+    (!tierOverridesProvider || explicitTierBaseUrl !== null ? nonEmpty(env.AI_API_KEY) : null);
+
+  if (!apiKey) {
+    return {
+      enabled: false,
+      reason: 'NO_API_KEY',
+      apiKeySource: 'none',
+    } satisfies ProviderConfigResult;
+  }
+
+  const rawBaseUrl = explicitTierBaseUrl ?? (tierOverridesProvider ? undefined : env.AI_BASE_URL);
 
   const baseUrlResult = parseOptionalBaseUrl(rawBaseUrl);
 
@@ -236,7 +240,10 @@ export function resolveAiProviderConfig(
     return invalidConfig() satisfies ProviderConfigResult;
   }
 
-  const modelId = nonEmpty(tierModel) ?? nonEmpty(env.AI_MODEL) ?? getDefaultModel(provider, tier);
+  const modelId =
+    nonEmpty(tierModel) ??
+    (tierOverridesProvider ? null : nonEmpty(env.AI_MODEL)) ??
+    getDefaultModel(provider, tier);
 
   return {
     enabled: true,
