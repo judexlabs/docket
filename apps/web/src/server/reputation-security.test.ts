@@ -191,7 +191,7 @@ describe('reputation security regressions', () => {
       modClient.exhibits.verify({ exhibitId: exhibit.id, verificationStatus: 'VERIFIED' }),
     ]);
 
-    expect(await readTestUserScore(db, author.userId)).toBe(5);
+    expect(await readTestUserScore(db, author.userId)).toBe(4);
 
     const allEvents = await db
       .select()
@@ -219,7 +219,7 @@ describe('reputation security regressions', () => {
 
     expect(directDeltas.reduce((sum, delta) => sum + delta, 0)).toBe(5);
 
-    expect(await readTestUserScore(db, author.userId)).toBe(10);
+    expect(await readTestUserScore(db, author.userId)).toBe(9);
   });
 
   it('rolls back reputation_events insert atomically when user score update fails inside D1 batch', async () => {
@@ -278,5 +278,115 @@ describe('reputation security regressions', () => {
     ).toEqual([]);
 
     expect(await readTestUserScore(db, 'usr_rollback')).toBe(10);
+  });
+
+  it('floors reputation at zero without drifting upward across -1 -> 0, -1 -> +1, and repeated -1/0 cycles', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    seedPlainTestUser(sqlite, 'usr_floor', 'floor-author', NOW, 0);
+
+    await syncCaseVoteReputation(db, {
+      caseId: 'case_floor_a',
+      caseAuthorId: 'usr_floor',
+      voterId: 'usr_v1',
+      prevVote: 0,
+      nextVote: -1,
+      nowMs: NOW + 1,
+    });
+
+    expect(await readTestUserScore(db, 'usr_floor')).toBe(0);
+
+    await syncCaseVoteReputation(db, {
+      caseId: 'case_floor_a',
+      caseAuthorId: 'usr_floor',
+      voterId: 'usr_v1',
+      prevVote: -1,
+      nextVote: 0,
+      nowMs: NOW + 2,
+    });
+
+    expect(await readTestUserScore(db, 'usr_floor')).toBe(0);
+
+    await syncCaseVoteReputation(db, {
+      caseId: 'case_floor_b',
+      caseAuthorId: 'usr_floor',
+      voterId: 'usr_v2',
+      prevVote: 0,
+      nextVote: -1,
+      nowMs: NOW + 3,
+    });
+
+    await syncCaseVoteReputation(db, {
+      caseId: 'case_floor_b',
+      caseAuthorId: 'usr_floor',
+      voterId: 'usr_v2',
+      prevVote: -1,
+      nextVote: 1,
+      nowMs: NOW + 4,
+    });
+
+    expect(await readTestUserScore(db, 'usr_floor')).toBe(1);
+
+    for (let i = 0; i < 4; i += 1) {
+      await syncCaseVoteReputation(db, {
+        caseId: 'case_floor_c',
+        caseAuthorId: 'usr_floor',
+        voterId: `usr_cycle_${i}`,
+        prevVote: 0,
+        nextVote: -1,
+        nowMs: NOW + 10 + i * 2,
+      });
+
+      await syncCaseVoteReputation(db, {
+        caseId: 'case_floor_c',
+        caseAuthorId: 'usr_floor',
+        voterId: `usr_cycle_${i}`,
+        prevVote: -1,
+        nextVote: 0,
+        nowMs: NOW + 11 + i * 2,
+      });
+    }
+
+    expect(await readTestUserScore(db, 'usr_floor')).toBe(1);
+
+    const events = await db
+      .select({ delta: reputationEvents.delta })
+      .from(reputationEvents)
+      .where(eq(reputationEvents.userId, 'usr_floor'));
+
+    const exactSum = events.reduce((sum, row) => sum + row.delta, 0);
+
+    expect(exactSum).toBe(1);
+
+    await syncCaseVoteReputation(db, {
+      caseId: 'case_floor_d',
+      caseAuthorId: 'usr_floor',
+      voterId: 'usr_v_neg_1',
+      prevVote: 0,
+      nextVote: -1,
+      nowMs: NOW + 30,
+    });
+
+    await syncCaseVoteReputation(db, {
+      caseId: 'case_floor_d',
+      caseAuthorId: 'usr_floor',
+      voterId: 'usr_v_neg_2',
+      prevVote: 0,
+      nextVote: -1,
+      nowMs: NOW + 31,
+    });
+
+    expect(await readTestUserScore(db, 'usr_floor')).toBe(0);
+
+    await syncExhibitVerificationReputation(db, {
+      exhibitId: 'exh_after_floor',
+      authorId: 'usr_floor',
+      verified: true,
+      nowMs: NOW + 32,
+    });
+
+    expect(await readTestUserScore(db, 'usr_floor')).toBe(4);
   });
 });

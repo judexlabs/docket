@@ -155,7 +155,13 @@ export const casesUpdateProcedures = {
         editedAt: substantiveChanged ? nowMs : caseRow.editedAt,
         updatedAt: nowMs,
       })
-      .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
+      .where(
+        and(
+          eq(cases.id, caseRow.id),
+          eq(cases.lifecycleState, currentState),
+          isNull(cases.deletedAt),
+        ),
+      )
       .returning();
 
     if (!updated) {

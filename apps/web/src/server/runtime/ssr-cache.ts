@@ -113,8 +113,11 @@ export async function withAnonymousSsrCache(
 
   const response = await handler();
 
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+
   if (
     response.status !== 200 ||
+    !contentType.includes('text/html') ||
     response.headers.has('set-cookie') ||
     hasPrivateCacheDirective(response.headers.get('cache-control'))
   ) {
@@ -123,7 +126,7 @@ export async function withAnonymousSsrCache(
 
   const cacheableResponse = withCacheControl(response, ANON_SSR_CACHE_CONTROL);
 
-  ctx.waitUntil(cache.put(cacheKey, cacheableResponse.clone()));
+  ctx.waitUntil(cache.put(cacheKey, cacheableResponse.clone()).catch(() => undefined));
 
   return cacheableResponse;
 }

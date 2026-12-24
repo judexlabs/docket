@@ -394,16 +394,16 @@ export async function streamStructuredEvaluation(
       }
     }
 
+    if (streamError !== null) {
+      throw streamError;
+    }
+
     const tail = redactor.flush();
 
     if (tail) {
       assistantText += tail;
 
       callbacks.onTextDelta?.(tail);
-    }
-
-    if (streamError !== null) {
-      throw streamError;
     }
 
     return {

@@ -146,7 +146,13 @@ export const casesRouter = {
       const [updated] = await context.db
         .update(cases)
         .set({ lifecycleState: input.targetState, updatedAt: nowMs })
-        .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
+        .where(
+          and(
+            eq(cases.id, caseRow.id),
+            eq(cases.lifecycleState, currentState),
+            isNull(cases.deletedAt),
+          ),
+        )
         .returning();
 
       if (!updated) {
@@ -220,7 +226,13 @@ export const casesRouter = {
           dismissReason: cleanReason.length > 0 ? cleanReason : null,
           updatedAt: nowMs,
         })
-        .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
+        .where(
+          and(
+            eq(cases.id, caseRow.id),
+            eq(cases.lifecycleState, currentState),
+            isNull(cases.deletedAt),
+          ),
+        )
         .returning();
 
       if (!updated) {
@@ -306,7 +318,13 @@ export const casesRouter = {
       const [updated] = await context.db
         .update(cases)
         .set({ lifecycleState: 'EXAMINING', updatedAt: nowMs })
-        .where(and(eq(cases.id, caseRow.id), eq(cases.lifecycleState, currentState)))
+        .where(
+          and(
+            eq(cases.id, caseRow.id),
+            eq(cases.lifecycleState, currentState),
+            isNull(cases.deletedAt),
+          ),
+        )
         .returning();
 
       if (!updated) {
@@ -332,7 +350,7 @@ export const casesRouter = {
       const [updated] = await context.db
         .update(cases)
         .set({ hiddenAt: nowMs, hiddenReason: input.reason.trim(), updatedAt: nowMs })
-        .where(eq(cases.id, input.caseId))
+        .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
         .returning();
 
       if (!updated) {
@@ -413,7 +431,7 @@ export const casesRouter = {
         const [existingCase] = await context.db
           .select({ voteScore: cases.voteScore, heatScore: cases.heatScore })
           .from(cases)
-          .where(eq(cases.id, input.caseId))
+          .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
           .limit(1);
 
         return {
@@ -429,7 +447,7 @@ export const casesRouter = {
         context.db
           .select({ authorId: cases.authorId })
           .from(cases)
-          .where(eq(cases.id, input.caseId))
+          .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
           .limit(1),
       ]);
 

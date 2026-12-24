@@ -60,7 +60,12 @@ export async function prepareAiExecution(input: {
 
   const normalizedByok = normalizeByokKey(input.byokApiKey);
 
-  const secretsToRedact = [normalizedByok, input.env.AI_API_KEY];
+  const secretsToRedact = [
+    normalizedByok,
+    input.env.AI_API_KEY,
+    input.env.AI_FAST_API_KEY,
+    input.env.AI_PANEL_API_KEY,
+  ];
 
   if (!isFlagEnabled(input.env.ENABLE_AI_EVALUATIONS, true)) {
     return {

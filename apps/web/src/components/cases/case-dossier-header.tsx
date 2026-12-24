@@ -121,7 +121,7 @@ export function CaseDossierHeader(props: CaseDossierHeaderProps) {
               </Button>
             </div>
 
-            <CaseExportMenu slug={props.slug} />
+            {props.hiddenAt === null ? <CaseExportMenu slug={props.slug} /> : null}
 
             {props.canEdit ? (
               <EditCaseDialog

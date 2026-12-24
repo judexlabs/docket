@@ -117,7 +117,26 @@ describe('precedent verification flow, moderation router, and exhibit mod overri
 
     expect(await readTestUserScore(db, contributor.userId)).toBe(15);
 
-    await modClient.precedents.verify({ precedentId: pending.id, status: 'VERIFIED' });
+    const secondMod = await createTestRpcActor(env, serverUrl, 'prec-mod-2', 'mod', sqlite);
+
+    const secondModClient = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${secondMod.apiKey}` },
+    });
+
+    await expect(
+      secondModClient.precedents.verify({ precedentId: pending.id, status: 'VERIFIED' }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    await expect(
+      secondModClient.precedents.verify({ precedentId: pending.id, status: 'REJECTED' }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const [stillVerified] = await modClient.precedents.listByCase({ caseId: created.id });
+
+    expect(stillVerified?.verificationStatus).toBe('VERIFIED');
+    expect(stillVerified?.verifiedBy).toBe(mod.userId);
+    expect(stillVerified?.verifiedAt).toBe(verified.verifiedAt);
 
     expect(await readTestUserScore(db, contributor.userId)).toBe(15);
 

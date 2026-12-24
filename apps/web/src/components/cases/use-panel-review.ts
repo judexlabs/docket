@@ -76,27 +76,70 @@ export function useCaseAnchorActions(canPromote: boolean) {
   return { prefillChallenge, highlightedExhibitId, promoteKillCriterion, focusExhibit };
 }
 
-export function usePanelReview(caseId: string | null, onRefreshDossier: () => Promise<void>) {
+function isNotFoundRpcError(error: unknown) {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const record = error as { code?: unknown; status?: unknown };
+
+  return record.code === 'NOT_FOUND' || record.status === 404;
+}
+
+export function usePanelReview(
+  caseId: string | null,
+  onRefreshDossier: () => Promise<void>,
+  rpcOptions?: { baseUrl?: string },
+) {
   const [panelRuns, setPanelRuns] = useState<PanelRunItem[]>([]);
 
   const [panelBusy, setPanelBusy] = useState(false);
 
-  const loadRuns = useCallback(async (targetCaseId: string) => {
-    try {
-      const rpc = createDocketRpcClient();
+  const [stoppedPollRunIds, setStoppedPollRunIds] = useState<string[]>([]);
 
-      const runs = await rpc.evaluations.listPanelRunsByCase({
-        caseId: targetCaseId,
-        limit: 5,
-      });
+  const activeCaseIdRef = useRef<string | null>(caseId);
 
-      setPanelRuns(runs as PanelRunItem[]);
-    } catch {
-      return;
-    }
-  }, []);
+  const loadSeqRef = useRef(0);
+
+  const liveSseRunIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    activeCaseIdRef.current = caseId;
+
+    return () => {
+      activeCaseIdRef.current = null;
+    };
+  }, [caseId]);
+
+  const loadRuns = useCallback(
+    async (targetCaseId: string) => {
+      const seq = (loadSeqRef.current += 1);
+
+      try {
+        const rpc = createDocketRpcClient(rpcOptions);
+
+        const runs = await rpc.evaluations.listPanelRunsByCase({
+          caseId: targetCaseId,
+          limit: 5,
+        });
+
+        if (activeCaseIdRef.current !== targetCaseId || loadSeqRef.current !== seq) {
+          return;
+        }
+
+        setPanelRuns(runs as PanelRunItem[]);
+      } catch {
+        return;
+      }
+    },
+    [rpcOptions?.baseUrl],
+  );
+
+  useEffect(() => {
+    liveSseRunIdRef.current = null;
+
+    setStoppedPollRunIds([]);
+
     if (!caseId) {
       setPanelRuns([]);
 
@@ -108,8 +151,18 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
 
   const activeRun = panelRuns[0];
 
+  const isLiveSseRun = Boolean(
+    activeRun && liveSseRunIdRef.current !== null && activeRun.id === liveSseRunIdRef.current,
+  );
+
+  const isStoppedPollRun = Boolean(activeRun && stoppedPollRunIds.includes(activeRun.id));
+
   const shouldPoll = Boolean(
-    activeRun && (activeRun.status === 'QUEUED' || activeRun.status === 'RUNNING'),
+    !panelBusy &&
+    !isLiveSseRun &&
+    !isStoppedPollRun &&
+    activeRun &&
+    (activeRun.status === 'QUEUED' || activeRun.status === 'RUNNING'),
   );
 
   useEffect(() => {
@@ -117,11 +170,23 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
       return;
     }
 
-    const timer = window.setInterval(async () => {
-      try {
-        const rpc = createDocketRpcClient();
+    const targetRunId = activeRun.id;
 
-        const updated = await rpc.evaluations.getPanelRun({ runId: activeRun.id });
+    let cancelled = false;
+
+    const timer = window.setInterval(async () => {
+      if (cancelled || liveSseRunIdRef.current === targetRunId) {
+        return;
+      }
+
+      try {
+        const rpc = createDocketRpcClient(rpcOptions);
+
+        const updated = await rpc.evaluations.getPanelRun({ runId: targetRunId });
+
+        if (cancelled) {
+          return;
+        }
 
         setPanelRuns((prev) => [
           updated as PanelRunItem,
@@ -135,13 +200,27 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
         ) {
           await onRefreshDossier();
         }
-      } catch {
-        return;
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+
+        if (isNotFoundRpcError(error)) {
+          cancelled = true;
+
+          setStoppedPollRunIds((prev) =>
+            prev.includes(targetRunId) ? prev : [...prev, targetRunId],
+          );
+        }
       }
     }, 2000);
 
-    return () => window.clearInterval(timer);
-  }, [activeRun, onRefreshDossier, shouldPoll]);
+    return () => {
+      cancelled = true;
+
+      window.clearInterval(timer);
+    };
+  }, [activeRun, onRefreshDossier, rpcOptions?.baseUrl, shouldPoll]);
 
   const triggerPanel = useCallback(
     async (byokKey: string, byokMeta?: { provider: ByokProvider; model: string }) => {
@@ -164,7 +243,11 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
             }),
           };
 
-          const response = await fetch('/api/ai/panel', {
+          const panelUrl = rpcOptions?.baseUrl
+            ? `${rpcOptions.baseUrl}/api/ai/panel`
+            : '/api/ai/panel';
+
+          const response = await fetch(panelUrl, {
             method: 'POST',
             headers,
             body: JSON.stringify({ caseId }),
@@ -181,11 +264,17 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
           let seatsDone = 0;
 
           await consumePanelStreamResponse(response, (event) => {
+            if (activeCaseIdRef.current !== caseId) {
+              return;
+            }
+
             if (event.type === 'seat-started') {
               const id = typeof event.payload.runId === 'string' ? event.payload.runId : liveRunId;
 
               if (id && id !== liveRunId) {
                 liveRunId = id;
+
+                liveSseRunIdRef.current = id;
 
                 setPanelRuns((prev) => [
                   {
@@ -255,7 +344,7 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
           return;
         }
 
-        const rpc = createDocketRpcClient();
+        const rpc = createDocketRpcClient(rpcOptions);
 
         const run = (await rpc.evaluations.triggerPanel({ caseId })) as PanelRunItem;
 
@@ -265,10 +354,12 @@ export function usePanelReview(caseId: string | null, onRefreshDossier: () => Pr
           await onRefreshDossier();
         }
       } finally {
+        liveSseRunIdRef.current = null;
+
         setPanelBusy(false);
       }
     },
-    [caseId, loadRuns, onRefreshDossier],
+    [caseId, loadRuns, onRefreshDossier, rpcOptions?.baseUrl],
   );
 
   return { panelRuns, panelBusy, triggerPanel };

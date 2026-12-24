@@ -265,12 +265,33 @@ describe('withAnonymousSsrCache', () => {
       [new Request(`${ORIGIN}/`, { method: 'POST' }), () => new Response('ok')],
       [new Request(`${ORIGIN}/cases/missing`), () => new Response('not found', { status: 404 })],
       [
+        new Request(`${ORIGIN}/cases/json-response`),
+        () =>
+          new Response('{"ok":true}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ],
+      [new Request(`${ORIGIN}/cases/no-content-type`), () => new Response('plain body')],
+      [
         new Request(`${ORIGIN}/cases/with-cookie`),
-        () => new Response('ok', { headers: { 'set-cookie': 'theme=light; Path=/' } }),
+        () =>
+          new Response('ok', {
+            headers: {
+              'content-type': 'text/html; charset=utf-8',
+              'set-cookie': 'theme=light; Path=/',
+            },
+          }),
       ],
       [
         new Request(`${ORIGIN}/cases/private-resp`),
-        () => new Response('ok', { headers: { 'cache-control': 'private, no-store' } }),
+        () =>
+          new Response('ok', {
+            headers: {
+              'content-type': 'text/html; charset=utf-8',
+              'cache-control': 'private, no-store',
+            },
+          }),
       ],
     ] as const;
 
@@ -281,6 +302,35 @@ describe('withAnonymousSsrCache', () => {
     await flush();
 
     expect([fake.counts.put, fake.size()]).toEqual([0, 0]);
+  });
+
+  it('swallows cache.put rejections scheduled in ctx.waitUntil', async () => {
+    const { ctx, flush } = createFakeCtx();
+
+    const failingCache = {
+      match: async () => undefined,
+      put: async () => Promise.reject(new Error('Cache quota exceeded')),
+      delete: async () => false,
+      add: async () => Promise.reject(new Error('Not implemented')),
+      addAll: async () => Promise.reject(new Error('Not implemented')),
+      keys: async () => [],
+      matchAll: async () => [],
+    } satisfies Cache;
+
+    const response = await withAnonymousSsrCache(
+      new Request(`${ORIGIN}/`),
+      ctx,
+      async () =>
+        new Response('<html>ok</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      failingCache,
+    );
+
+    expect(response.status).toBe(200);
+
+    await expect(flush()).resolves.toEqual([undefined]);
   });
 
   it('passes through safely when globalThis.caches is unavailable', async () => {

@@ -29,6 +29,8 @@ const modReadProcedure = publicProcedure.use(async ({ context, next }) => {
 
   requireModOrAdmin(context.actor);
 
+  await enforceScopeAndRateLimit({ ...context, actor: context.actor }, { scope: 'cases:read' });
+
   context.resHeaders?.set('Cache-Control', 'private, no-store');
 
   return next({ context: { actor: context.actor } });
@@ -164,7 +166,7 @@ export const moderationRouter = {
       const [updated] = await context.db
         .update(cases)
         .set({ hiddenAt: null, hiddenReason: null, updatedAt: nowMs })
-        .where(eq(cases.id, input.caseId))
+        .where(and(eq(cases.id, input.caseId), isNull(cases.deletedAt)))
         .returning();
 
       if (!updated) {
@@ -186,7 +188,7 @@ export const moderationRouter = {
       const [updated] = await context.db
         .update(comments)
         .set({ hiddenAt: null, updatedAt: nowMs })
-        .where(eq(comments.id, input.commentId))
+        .where(and(eq(comments.id, input.commentId), isNull(comments.deletedAt)))
         .returning();
 
       if (!updated) {

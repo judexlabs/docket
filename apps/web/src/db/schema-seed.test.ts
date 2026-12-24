@@ -90,6 +90,14 @@ describe('buildSeedData contract', () => {
     expect(seed.evaluations.length).toBeGreaterThanOrEqual(4);
     expect(seed.comments.length).toBeGreaterThanOrEqual(4);
     expect(seed.precedents.length).toBeGreaterThanOrEqual(1);
+
+    for (const seededUser of seed.users) {
+      const eventSum = seed.reputationEvents
+        .filter((event) => event.userId === seededUser.id)
+        .reduce((sum, event) => sum + event.delta, 0);
+
+      expect(seededUser.reputationScore).toBe(eventSum);
+    }
   });
 
   it('validates every seeded record against @judexlabs/docket-protocol schemas and invariants', () => {

@@ -179,6 +179,12 @@ export const precedentsRouter = {
         throw new ORPCError('NOT_FOUND', { message: 'Precedent not found.' });
       }
 
+      if (existing.verificationStatus === 'VERIFIED') {
+        throw new ORPCError('CONFLICT', {
+          message: 'Verified precedents cannot be re-verified or rejected directly.',
+        });
+      }
+
       const [caseRow] = await context.db
         .select({ id: cases.id, lifecycleState: cases.lifecycleState })
         .from(cases)
@@ -202,6 +208,7 @@ export const precedentsRouter = {
           and(
             eq(precedents.id, existing.id),
             eq(precedents.verificationStatus, existing.verificationStatus),
+            ne(precedents.verificationStatus, 'VERIFIED'),
           ),
         )
         .returning();

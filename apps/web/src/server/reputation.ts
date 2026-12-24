@@ -29,12 +29,12 @@ function buildScoreUpdateStatement(db: DocketDb, userId: string, eventId: string
       `UPDATE user
        SET reputation_score = MAX(
          0,
-         reputation_score + (SELECT delta FROM reputation_events WHERE id = ?)
+         (SELECT COALESCE(SUM(delta), 0) FROM reputation_events WHERE user_id = ?)
        )
        WHERE id = ?
          AND EXISTS (SELECT 1 FROM reputation_events WHERE id = ?)`,
     )
-    .bind(eventId, userId, eventId);
+    .bind(userId, userId, eventId);
 }
 
 async function applyOnceReputationEvent(
