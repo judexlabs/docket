@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { compileDraftCritiqueToOpenUI } from '../../lib/draft-critique.ts';
 import { compileEvaluationToOpenUI } from '../../lib/openui-spec.ts';
-import { DocketOpenUIRenderer } from './docket-library.tsx';
+import { DocketOpenUIActionsProvider, DocketOpenUIRenderer } from './docket-library.tsx';
 
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -202,6 +202,106 @@ describe('DocketOpenUIRenderer', () => {
     expect(text).toContain('"freight broker" detention fee spreadsheet');
     expect(text).toContain('Next Falsification Experiment: Locate 2 verified complaints');
     expect(text).not.toContain('Score Breakdown');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('invokes onPromoteKillCriterion and onFocusExhibit callbacks from DocketOpenUIActionsProvider', async () => {
+    const promoted: Array<{ code: string; severity: string; statement: string; status: string }> =
+      [];
+
+    const focused: string[] = [];
+
+    const spec = compileEvaluationToOpenUI({
+      panelRole: 'INTAKE_TRIAGE',
+      verdict: 'CHALLENGED',
+      summary: 'Evidence exists but distribution risk remains critical.',
+      scores: {
+        evidenceStrength: 55,
+        marketSignal: 50,
+        executionMoat: 42,
+        survivalRisk: 68,
+        composite: 45,
+      },
+      killCriteria: [
+        {
+          code: 'CHANNEL_GATEKEEPER',
+          severity: 'CRITICAL',
+          statement: 'Reliance on one platform API risks sudden shutdown.',
+          status: 'OPEN',
+        },
+      ],
+      evidenceLedger: [
+        {
+          tier: 'VERIFIED_FACT',
+          claim: 'Platform policy thread confirms deprecation risk.',
+          linkedExhibitIds: ['exh_focus_01'],
+        },
+      ],
+      exhibits: [
+        {
+          id: 'exh_focus_01',
+          signalType: 'USER_COMPLAINT',
+          sourceUrl: 'https://example.com/policy-thread',
+          excerptText: 'API access deprecated with 30-day notice.',
+          verificationStatus: 'VERIFIED',
+        },
+      ],
+      modelId: 'docket-heuristic-v1',
+      degradedReason: null,
+    });
+
+    const container = document.createElement('div');
+
+    document.body.appendChild(container);
+
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <DocketOpenUIActionsProvider
+          value={{
+            onPromoteKillCriterion: (item) => promoted.push(item),
+            onFocusExhibit: (id) => focused.push(id),
+          }}
+        >
+          <DocketOpenUIRenderer spec={spec} />
+        </DocketOpenUIActionsProvider>,
+      );
+    });
+
+    const challengeButton = Array.from(container.querySelectorAll('button')).find(
+      (btn) => (btn.textContent ?? '').trim() === 'File as Challenge',
+    );
+
+    expect(challengeButton).toBeDefined();
+
+    await act(async () => {
+      challengeButton?.click();
+    });
+
+    expect(promoted).toEqual([
+      {
+        code: 'CHANNEL_GATEKEEPER',
+        severity: 'CRITICAL',
+        statement: 'Reliance on one platform API risks sudden shutdown.',
+        status: 'OPEN',
+      },
+    ]);
+
+    const exhibitButton = Array.from(container.querySelectorAll('button')).find(
+      (btn) => (btn.textContent ?? '').trim() === 'exh_focus_01',
+    );
+
+    expect(exhibitButton).toBeDefined();
+
+    await act(async () => {
+      exhibitButton?.click();
+    });
+
+    expect(focused).toEqual(['exh_focus_01']);
 
     await act(async () => {
       root.unmount();

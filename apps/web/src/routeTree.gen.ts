@@ -18,6 +18,7 @@ import { Route as CasesSlugRouteImport } from './routes/cases/$slug'
 import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as UHandleRouteImport } from './routes/u/$handle'
 import { Route as ApiAiEvaluateRouteImport } from './routes/api/ai/evaluate'
+import { Route as ApiAiPanelRouteImport } from './routes/api/ai/panel'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiRpcSplatRouteImport } from './routes/api/rpc/$'
 
@@ -66,6 +67,11 @@ const ApiAiEvaluateRoute = ApiAiEvaluateRouteImport.update({
   path: '/api/ai/evaluate',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAiPanelRoute = ApiAiPanelRouteImport.update({
+  id: '/api/ai/panel',
+  path: '/api/ai/panel',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -87,6 +93,7 @@ export interface FileRoutesByFullPath {
   '/settings/keys': typeof SettingsKeysRoute
   '/u/$handle': typeof UHandleRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
+  '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
 }
@@ -100,6 +107,7 @@ export interface FileRoutesByTo {
   '/settings/keys': typeof SettingsKeysRoute
   '/u/$handle': typeof UHandleRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
+  '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
 }
@@ -114,6 +122,7 @@ export interface FileRoutesById {
   '/settings/keys': typeof SettingsKeysRoute
   '/u/$handle': typeof UHandleRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
+  '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
 }
@@ -129,6 +138,7 @@ export interface FileRouteTypes {
     | '/settings/keys'
     | '/u/$handle'
     | '/api/ai/evaluate'
+    | '/api/ai/panel'
     | '/api/auth/$'
     | '/api/rpc/$'
   fileRoutesByTo: FileRoutesByTo
@@ -142,6 +152,7 @@ export interface FileRouteTypes {
     | '/settings/keys'
     | '/u/$handle'
     | '/api/ai/evaluate'
+    | '/api/ai/panel'
     | '/api/auth/$'
     | '/api/rpc/$'
   id:
@@ -155,6 +166,7 @@ export interface FileRouteTypes {
     | '/settings/keys'
     | '/u/$handle'
     | '/api/ai/evaluate'
+    | '/api/ai/panel'
     | '/api/auth/$'
     | '/api/rpc/$'
   fileRoutesById: FileRoutesById
@@ -169,6 +181,7 @@ export interface RootRouteChildren {
   SettingsKeysRoute: typeof SettingsKeysRoute
   UHandleRoute: typeof UHandleRoute
   ApiAiEvaluateRoute: typeof ApiAiEvaluateRoute
+  ApiAiPanelRoute: typeof ApiAiPanelRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiRpcSplatRoute: typeof ApiRpcSplatRoute
 }
@@ -238,6 +251,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAiEvaluateRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ai/panel': {
+      id: '/api/ai/panel'
+      path: '/api/ai/panel'
+      fullPath: '/api/ai/panel'
+      preLoaderRoute: typeof ApiAiPanelRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -265,6 +285,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsKeysRoute: SettingsKeysRoute,
   UHandleRoute: UHandleRoute,
   ApiAiEvaluateRoute: ApiAiEvaluateRoute,
+  ApiAiPanelRoute: ApiAiPanelRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiRpcSplatRoute: ApiRpcSplatRoute,
 }

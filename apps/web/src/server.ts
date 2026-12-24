@@ -19,4 +19,6 @@ const worker: ExportedHandler<DocketEnv> = {
 
 export { ExhibitVerificationWorkflow } from './server/exhibit-workflow.ts';
 
+export { PanelReviewWorkflow } from './server/panel-workflow.ts';
+
 export default worker;

@@ -10,6 +10,7 @@ export interface DocketEnv {
   EXHIBITS_BUCKET?: R2Bucket;
   BROWSER?: Fetcher;
   EXHIBIT_WORKFLOW?: unknown;
+  PANEL_WORKFLOW?: unknown;
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL?: string;
   ENABLE_SIGNUPS?: string;

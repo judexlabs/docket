@@ -4,22 +4,60 @@ import {
   ChallengeStatusSchema,
   type LifecycleState,
   PanelRoleSchema,
+  PanelSynthesisSchema,
   SignalTypeSchema,
   VerificationStatusSchema,
   canTransitionCase,
   resolveNextStateAfterEvaluation,
 } from '@judexlabs/docket-protocol';
 import { ORPCError } from '@orpc/server';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { cases, challenges, evaluations, exhibits } from '../../db/schema.ts';
+import {
+  cases,
+  challenges,
+  dailyBudgets,
+  evaluations,
+  exhibits,
+  panelRuns,
+} from '../../db/schema.ts';
 import { runStructuredEvaluation } from '../ai/evaluate.ts';
-import { prepareAiExecution } from '../ai/preflight.ts';
+import { DEFAULT_AI_LIMITS, prepareAiExecution } from '../ai/preflight.ts';
 import { normalizeByokKey, resolveAiProviderConfig } from '../ai/provider.ts';
-import { isFlagEnabled } from '../env.ts';
+import { getDailyBudgetUsed, getUtcDateKey, tryConsumeDailyBudget } from '../budgets.ts';
+import { isFlagEnabled, parsePositiveInt } from '../env.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
+import { executeHeuristicPanelFallback, loadPanelCaseSnapshot } from '../panel/executor.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, publicProcedure } from './context.ts';
+
+interface PanelWorkflowBinding {
+  create(options: { params: { runId: string; caseId: string; userId: string } }): Promise<unknown>;
+}
+
+function getPanelWorkflowBinding(candidate: unknown) {
+  if (!candidate || typeof candidate !== 'object') {
+    return null;
+  }
+
+  const createFn = (candidate as { create?: unknown }).create;
+
+  return typeof createFn === 'function' ? (candidate as PanelWorkflowBinding) : null;
+}
+
+function parseSynthesisJson(raw: string | null) {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = PanelSynthesisSchema.safeParse(JSON.parse(raw));
+
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export const evaluationsRouter = {
   listByCase: publicProcedure
@@ -238,5 +276,200 @@ export const evaluationsRouter = {
       }
 
       return inserted!;
+    }),
+
+  listPanelRunsByCase: publicProcedure
+    .input(z.object({ caseId: z.string().min(1), limit: z.number().int().min(1).optional() }))
+    .handler(async ({ input, context }) => {
+      await assertCaseReadable(context.db, input.caseId, context.actor);
+
+      const limit = Math.min(50, Math.max(1, input.limit ?? 10));
+
+      return context.db
+        .select()
+        .from(panelRuns)
+        .where(eq(panelRuns.caseId, input.caseId))
+        .orderBy(desc(panelRuns.createdAt))
+        .limit(limit);
+    }),
+
+  getPanelRun: publicProcedure
+    .input(z.object({ runId: z.string().min(1) }))
+    .handler(async ({ input, context }) => {
+      const [run] = await context.db
+        .select()
+        .from(panelRuns)
+        .where(eq(panelRuns.id, input.runId))
+        .limit(1);
+
+      if (!run) {
+        throw new ORPCError('NOT_FOUND', { message: 'Panel run not found.' });
+      }
+
+      await assertCaseReadable(context.db, run.caseId, context.actor);
+
+      const linkedEvals = await context.db
+        .select()
+        .from(evaluations)
+        .where(eq(evaluations.panelRunId, run.id))
+        .orderBy(desc(evaluations.createdAt));
+
+      return {
+        ...run,
+        synthesis: parseSynthesisJson(run.synthesisJson),
+        evaluations: linkedEvals,
+      };
+    }),
+
+  triggerPanel: mutationProcedure
+    .input(z.object({ caseId: z.string().min(1) }))
+    .handler(async ({ input, context }) => {
+      await enforceScopeAndRateLimit(context, {
+        scope: 'cases:write',
+        action: 'panel:trigger',
+        limit: 2,
+        windowSeconds: 86_400,
+      });
+
+      await assertCaseReadable(context.db, input.caseId, context.actor);
+
+      const snapshot = await loadPanelCaseSnapshot(context.db, input.caseId);
+
+      if (!snapshot) {
+        throw new ORPCError('NOT_FOUND', { message: 'Case not found.' });
+      }
+
+      const runId = `pnl_${crypto.randomUUID()}`;
+
+      const nowMs = Date.now();
+
+      const aiEnabled = isFlagEnabled(context.env.ENABLE_AI_EVALUATIONS, true);
+
+      const panelConfig = resolveAiProviderConfig(context.env, null, 'panel');
+
+      const fastConfig = resolveAiProviderConfig(context.env, null, 'fast');
+
+      const hasPlatformKey = panelConfig.enabled || fastConfig.enabled;
+
+      const workflow = getPanelWorkflowBinding(context.env.PANEL_WORKFLOW);
+
+      if (!aiEnabled || !hasPlatformKey || !workflow) {
+        return executeHeuristicPanelFallback(context.db, {
+          runId,
+          caseId: input.caseId,
+          userId: context.actor.user.id,
+          env: context.env,
+          snapshot,
+          degradedReason: !aiEnabled ? 'DISABLED' : 'NO_API_KEY',
+          nowMs,
+        });
+      }
+
+      const maxDailyEvals = parsePositiveInt(
+        context.env.MAX_DAILY_AI_EVALS,
+        DEFAULT_AI_LIMITS.maxDailyEvals,
+      );
+
+      const maxWorkflowRuns = parsePositiveInt(context.env.MAX_DAILY_WORKFLOW_RUNS, 200);
+
+      const dateUtc = getUtcDateKey();
+
+      const workflowUsed = await getDailyBudgetUsed(context.db, 'workflow_run', dateUtc);
+
+      if (workflowUsed >= maxWorkflowRuns) {
+        return executeHeuristicPanelFallback(context.db, {
+          runId,
+          caseId: input.caseId,
+          userId: context.actor.user.id,
+          env: context.env,
+          snapshot,
+          degradedReason: 'DAILY_BUDGET_EXHAUSTED',
+          nowMs,
+        });
+      }
+
+      const aiBudget = await tryConsumeDailyBudget(
+        context.db,
+        'ai_eval',
+        maxDailyEvals,
+        dateUtc,
+        4,
+      );
+
+      if (!aiBudget.allowed) {
+        return executeHeuristicPanelFallback(context.db, {
+          runId,
+          caseId: input.caseId,
+          userId: context.actor.user.id,
+          env: context.env,
+          snapshot,
+          degradedReason: 'DAILY_BUDGET_EXHAUSTED',
+          nowMs,
+        });
+      }
+
+      const workflowBudget = await tryConsumeDailyBudget(
+        context.db,
+        'workflow_run',
+        maxWorkflowRuns,
+        dateUtc,
+        1,
+      );
+
+      if (!workflowBudget.allowed) {
+        await context.db
+          .update(dailyBudgets)
+          .set({ usedCount: sql`MAX(0, ${dailyBudgets.usedCount} - 4)`, updatedAt: Date.now() })
+          .where(and(eq(dailyBudgets.dateUtc, dateUtc), eq(dailyBudgets.resource, 'ai_eval')));
+
+        return executeHeuristicPanelFallback(context.db, {
+          runId,
+          caseId: input.caseId,
+          userId: context.actor.user.id,
+          env: context.env,
+          snapshot,
+          degradedReason: 'DAILY_BUDGET_EXHAUSTED',
+          nowMs,
+        });
+      }
+
+      const [queuedRun] = await context.db
+        .insert(panelRuns)
+        .values({
+          id: runId,
+          caseId: input.caseId,
+          triggeredBy: context.actor.user.id,
+          status: 'QUEUED',
+          seatsCompleted: 0,
+          seatsTotal: 4,
+          evaluationIdsJson: '[]',
+          createdAt: nowMs,
+        })
+        .returning();
+
+      try {
+        await workflow.create({
+          params: {
+            runId,
+            caseId: input.caseId,
+            userId: context.actor.user.id,
+          },
+        });
+      } catch {
+        await context.db
+          .update(panelRuns)
+          .set({
+            status: 'FAILED',
+            errorMessage: 'Failed to enqueue panel review workflow.',
+            completedAt: Date.now(),
+          })
+          .where(eq(panelRuns.id, runId));
+
+        throw new ORPCError('INTERNAL_SERVER_ERROR', {
+          message: 'Failed to enqueue panel review workflow.',
+        });
+      }
+
+      return queuedRun!;
     }),
 };

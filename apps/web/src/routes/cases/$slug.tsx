@@ -9,7 +9,7 @@ import type {
 } from '@judexlabs/docket-protocol';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AiPanelSection } from '@/components/cases/ai-panel-section.tsx';
 import { buildByokHeaders } from '@/components/cases/byok-controls.tsx';
 import { CaseDossierHeader } from '@/components/cases/case-dossier-header.tsx';
@@ -18,6 +18,7 @@ import { CommentThread } from '@/components/cases/comment-thread.tsx';
 import { ExhibitList } from '@/components/cases/exhibit-list.tsx';
 import { PrecedentList } from '@/components/cases/precedent-list.tsx';
 import { ScoreBreakdown } from '@/components/cases/score-breakdown.tsx';
+import { useCaseAnchorActions, usePanelReview } from '@/components/cases/use-panel-review.ts';
 import { TiptapJsonViewer } from '@/components/editor/tiptap-editor.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
@@ -57,6 +58,31 @@ function CaseDossierPage() {
     setError(null);
   }, [loaderData]);
 
+  const refreshDossier = useCallback(
+    async (byokKey?: string) => {
+      if (!dossier) {
+        return;
+      }
+
+      const rpc = createDocketRpcClient({
+        headers: byokKey ? { 'x-ai-api-key': byokKey } : undefined,
+      });
+
+      const latest = await rpc.cases.getBySlug({ slug: dossier.slug });
+
+      setDossier(latest);
+    },
+    [dossier],
+  );
+
+  const { panelRuns, panelBusy, triggerPanel } = usePanelReview(
+    dossier?.id ?? null,
+    refreshDossier,
+  );
+
+  const { prefillChallenge, highlightedExhibitId, promoteKillCriterion, focusExhibit } =
+    useCaseAnchorActions(Boolean(loaderData.viewer));
+
   if (!loaderData.found || !dossier) {
     return (
       <section className="flex flex-col items-start gap-4 py-12">
@@ -94,16 +120,6 @@ function CaseDossierPage() {
 
   const viewerVote: -1 | 0 | 1 =
     dossier.viewerVote === 1 || dossier.viewerVote === -1 ? dossier.viewerVote : 0;
-
-  async function refreshDossier(byokKey?: string) {
-    const rpc = createDocketRpcClient({
-      headers: byokKey ? { 'x-ai-api-key': byokKey } : undefined,
-    });
-
-    const latest = await rpc.cases.getBySlug({ slug: dossier!.slug });
-
-    setDossier(latest);
-  }
 
   async function handleVote(clicked: -1 | 1) {
     const nextValue: -1 | 0 | 1 = viewerVote === clicked ? 0 : clicked;
@@ -366,6 +382,7 @@ function CaseDossierPage() {
       <ExhibitList
         exhibits={dossier.exhibits as ExhibitItem[]}
         canVerify={Boolean(isModOrAdmin)}
+        highlightedExhibitId={highlightedExhibitId}
         onVerify={isModOrAdmin ? handleVerifyExhibit : undefined}
         onAddExhibit={viewer ? handleAddExhibit : undefined}
       />
@@ -373,9 +390,14 @@ function CaseDossierPage() {
       <AiPanelSection
         caseId={dossier.id}
         evaluations={dossier.evaluations as EvaluationItem[]}
+        panelRuns={panelRuns}
+        panelBusy={panelBusy}
         caseEditedAt={dossier.editedAt}
         canRunAi={Boolean(viewer)}
         onTriggerEvaluation={handleTriggerEvaluation}
+        onTriggerPanel={viewer ? triggerPanel : undefined}
+        onPromoteKillCriterion={viewer ? promoteKillCriterion : undefined}
+        onFocusExhibit={focusExhibit}
       />
 
       <ChallengeList
@@ -383,6 +405,7 @@ function CaseDossierPage() {
         exhibits={dossier.exhibits as ExhibitItem[]}
         viewerId={viewer?.id ?? null}
         viewerRole={viewer?.role ?? null}
+        prefillChallenge={prefillChallenge}
         onResolve={viewer ? handleResolveChallenge : undefined}
         onConfirmFatal={isModOrAdmin ? handleConfirmFatal : undefined}
         onAddChallenge={viewer ? handleAddChallenge : undefined}

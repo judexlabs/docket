@@ -39,6 +39,11 @@
       "binding": "EXHIBIT_WORKFLOW",
       "class_name": "ExhibitVerificationWorkflow",
     },
+    {
+      "name": "panel-review",
+      "binding": "PANEL_WORKFLOW",
+      "class_name": "PanelReviewWorkflow",
+    },
   ],
   "vars": {
     "BETTER_AUTH_URL": "https://docket.judexlabs.com",

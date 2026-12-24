@@ -10,7 +10,7 @@ import { clearByokSession, readByokSession, writeByokSession } from '@/lib/byok-
 import type { EvaluationItem } from '@/lib/case/types.ts';
 import { formatUtcDate } from '@/lib/case/ui.ts';
 import type { ByokProvider } from '@/server/ai/rubrics.ts';
-import { DocketOpenUIRenderer } from '../openui/docket-library.tsx';
+import { DocketOpenUIActionsProvider, DocketOpenUIRenderer } from '../openui/docket-library.tsx';
 import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
 import {
@@ -21,10 +21,13 @@ import {
 } from '../ui/dropdown-menu.tsx';
 import { Textarea } from '../ui/textarea.tsx';
 import { ByokControls, buildByokHeaders } from './byok-controls.tsx';
+import { type PanelRunItem, PanelSynthesisCard } from './panel-synthesis-card.tsx';
 
 interface AiPanelSectionProps {
   caseId: string;
   evaluations: ReadonlyArray<EvaluationItem>;
+  panelRuns?: ReadonlyArray<PanelRunItem>;
+  panelBusy?: boolean;
   caseEditedAt?: number | null;
   canRunAi: boolean;
   onTriggerEvaluation: (
@@ -32,6 +35,17 @@ interface AiPanelSectionProps {
     byokKey: string,
     byokMeta?: { provider: ByokProvider; model: string },
   ) => Promise<void>;
+  onTriggerPanel?: (
+    byokKey: string,
+    byokMeta?: { provider: ByokProvider; model: string },
+  ) => Promise<void>;
+  onPromoteKillCriterion?: (item: {
+    code: string;
+    severity: string;
+    statement: string;
+    status: string;
+  }) => void;
+  onFocusExhibit?: (exhibitId: string) => void;
 }
 
 const PANEL_ROLES: readonly PanelRole[] = [
@@ -44,9 +58,14 @@ const PANEL_ROLES: readonly PanelRole[] = [
 export function AiPanelSection({
   caseId,
   evaluations,
+  panelRuns = [],
+  panelBusy = false,
   caseEditedAt = null,
   canRunAi,
   onTriggerEvaluation,
+  onTriggerPanel,
+  onPromoteKillCriterion,
+  onFocusExhibit,
 }: AiPanelSectionProps) {
   const [panelRole, setPanelRole] = useState<PanelRole>('INTAKE_TRIAGE');
 
@@ -138,6 +157,23 @@ export function AiPanelSection({
     }
   }
 
+  async function handleRunFullPanel() {
+    if (!onTriggerPanel) {
+      return;
+    }
+
+    setError(null);
+
+    try {
+      await onTriggerPanel(byokKey.trim(), {
+        provider: byokProvider,
+        model: byokModel.trim(),
+      });
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to run 4-seat panel review.'));
+    }
+  }
+
   async function handleCopilotSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -226,9 +262,19 @@ export function AiPanelSection({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button size="sm" disabled={runningEval} onClick={handleRunEvaluation}>
+            <Button size="sm" disabled={runningEval || panelBusy} onClick={handleRunEvaluation}>
               {runningEval ? 'Evaluating...' : 'Run Evaluation'}
             </Button>
+            {onTriggerPanel ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={panelBusy || runningEval}
+                onClick={handleRunFullPanel}
+              >
+                {panelBusy ? 'Running Panel...' : 'Run Full 4-Seat Panel'}
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -257,6 +303,10 @@ export function AiPanelSection({
         >
           {error}
         </p>
+      ) : null}
+
+      {panelRuns.length > 0 ? (
+        <PanelSynthesisCard run={panelRuns[0]!} onPromoteKillCriterion={onPromoteKillCriterion} />
       ) : null}
 
       {evaluations.length > 1 ? (
@@ -289,7 +339,9 @@ export function AiPanelSection({
               </span>
             </div>
           ) : null}
-          <DocketOpenUIRenderer response={activeEval.openuiSpec} />
+          <DocketOpenUIActionsProvider value={{ onPromoteKillCriterion, onFocusExhibit }}>
+            <DocketOpenUIRenderer response={activeEval.openuiSpec} />
+          </DocketOpenUIActionsProvider>
         </div>
       ) : (
         <div className="rounded-lg border border-dashed border-border bg-surface p-5 text-sm text-ink-muted">

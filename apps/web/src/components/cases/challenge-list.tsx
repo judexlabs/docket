@@ -1,7 +1,7 @@
 import type { ChallengeBasis, ChallengeSeverity } from '@judexlabs/docket-protocol';
 import { Link } from '@tanstack/react-router';
 import { ChevronDown, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
 import type { ChallengeItem, ExhibitItem } from '@/lib/case/types.ts';
 import { formatUtcDate, parseLinkedExhibitIds } from '@/lib/case/ui.ts';
@@ -21,6 +21,12 @@ interface ChallengeListProps {
   exhibits?: ReadonlyArray<ExhibitItem>;
   viewerId: string | null;
   viewerRole: 'user' | 'mod' | 'admin' | null;
+  prefillChallenge?: {
+    key: number;
+    riskCode: string;
+    severity: ChallengeSeverity;
+    rationale: string;
+  } | null;
   onResolve?: (challengeId: string) => Promise<void>;
   onConfirmFatal?: (challengeId: string) => Promise<void>;
   onAddChallenge?: (input: {
@@ -63,6 +69,7 @@ export function ChallengeList({
   exhibits = [],
   viewerId,
   viewerRole,
+  prefillChallenge = null,
   onResolve,
   onConfirmFatal,
   onAddChallenge,
@@ -84,6 +91,26 @@ export function ChallengeList({
   const [submitting, setSubmitting] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!prefillChallenge || !onAddChallenge) {
+      return;
+    }
+
+    setBasis('HYPOTHESIS');
+
+    setSeverity(prefillChallenge.severity);
+
+    setRiskCode(prefillChallenge.riskCode);
+
+    setRationale(prefillChallenge.rationale);
+
+    setSelectedExhibits([]);
+
+    setError(null);
+
+    setFormOpen(true);
+  }, [prefillChallenge, onAddChallenge]);
 
   const isModOrAdmin = viewerRole === 'mod' || viewerRole === 'admin';
 
@@ -148,7 +175,11 @@ export function ChallengeList({
   }
 
   return (
-    <section aria-labelledby="challenges-heading" className="flex flex-col gap-4">
+    <section
+      id="challenges-section"
+      aria-labelledby="challenges-heading"
+      className="flex scroll-mt-24 flex-col gap-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="challenges-heading" className="text-xl font-semibold tracking-tight text-ink">
           Challenges

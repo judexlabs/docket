@@ -20,6 +20,7 @@ import { Textarea } from '../ui/textarea.tsx';
 interface ExhibitListProps {
   exhibits: ReadonlyArray<ExhibitItem>;
   canVerify: boolean;
+  highlightedExhibitId?: string | null;
   onVerify?: (exhibitId: string, status: 'VERIFIED' | 'UNVERIFIED') => Promise<void>;
   onAddExhibit?: (input: {
     signalType: SignalType;
@@ -56,7 +57,13 @@ function matchStatusVariant(status: NonNullable<ExhibitItem['excerptMatchStatus'
   return 'secondary' as const;
 }
 
-export function ExhibitList({ exhibits, canVerify, onVerify, onAddExhibit }: ExhibitListProps) {
+export function ExhibitList({
+  exhibits,
+  canVerify,
+  highlightedExhibitId = null,
+  onVerify,
+  onAddExhibit,
+}: ExhibitListProps) {
   const [formOpen, setFormOpen] = useState(false);
 
   const [expandedMismatchIds, setExpandedMismatchIds] = useState<string[]>([]);
@@ -228,10 +235,15 @@ export function ExhibitList({ exhibits, canVerify, onVerify, onAddExhibit }: Exh
 
             const mismatchExpanded = expandedMismatchIds.includes(exhibit.id);
 
+            const isHighlighted = highlightedExhibitId === exhibit.id;
+
             return (
               <li
                 key={exhibit.id}
-                className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
+                id={`exhibit-${exhibit.id}`}
+                className={`flex scroll-mt-24 flex-col gap-3 rounded-lg border bg-surface p-4 transition-colors ${
+                  isHighlighted ? 'border-accent ring-2 ring-accent/40' : 'border-border'
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
