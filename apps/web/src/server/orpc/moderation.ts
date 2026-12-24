@@ -1,5 +1,5 @@
 import { ORPCError } from '@orpc/server';
-import { and, asc, desc, eq, getTableColumns, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { cases, comments, exhibits, precedents, user } from '../../db/schema.ts';
 import { recomputeCaseAggregates } from '../case-aggregates.ts';
@@ -74,6 +74,7 @@ export const moderationRouter = {
         .innerJoin(user, eq(exhibits.authorId, user.id))
         .where(
           and(
+            ne(exhibits.verificationStatus, 'VERIFIED'),
             or(
               eq(exhibits.verificationStatus, 'UNVERIFIED'),
               eq(exhibits.excerptMatchStatus, 'MISMATCH'),

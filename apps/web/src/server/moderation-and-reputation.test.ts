@@ -387,6 +387,10 @@ describe('precedent verification flow, moderation router, and exhibit mod overri
 
     expect(overridden.verificationNote).toBe('MOD_OVERRIDE');
 
+    const exhibitQueueAfterOverride = await modClient.moderation.listUnverifiedExhibits({});
+
+    expect(exhibitQueueAfterOverride.map((row) => row.id)).toEqual([pendingMismatch.id]);
+
     const hidden = await modClient.moderation.listHiddenContent({});
 
     expect(hidden.cases).toHaveLength(1);
