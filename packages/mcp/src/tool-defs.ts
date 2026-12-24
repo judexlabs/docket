@@ -1,4 +1,5 @@
 import {
+  type CaseExport,
   type ChallengeBasis,
   type ChallengeSeverity,
   type ChallengeStatus,
@@ -58,6 +59,35 @@ export const TOOL_LIST = [
       type: 'object',
       properties: {
         slug: { type: 'string', minLength: 1, maxLength: 200 },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_find_similar',
+    description:
+      'Check for similar existing Docket cases (prioritizing Kill Log and precedents) before filing or building.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        oneLiner: { type: 'string', maxLength: 400 },
+        limit: { type: 'integer', minimum: 1, maximum: 5 },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_export_case',
+    description:
+      'Export a canonical CC BY-SA 4.0 Docket case dossier (schemaVersion 1.1.0, excluding REJECTED precedents) as JSON or Markdown.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        format: { type: 'string', enum: ['json', 'markdown'] },
       },
       required: ['slug'],
       additionalProperties: false,
@@ -144,6 +174,71 @@ export const TOOL_LIST = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'docket_trigger_evaluation',
+    description:
+      'Trigger a single-seat AI evaluation or 4-seat panel review on a Docket case. Requires mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        panelRole: {
+          type: 'string',
+          enum: [
+            'INTAKE_TRIAGE',
+            'DISTRIBUTION_RED_TEAM',
+            'MONETIZATION_RED_TEAM',
+            'MOAT_RED_TEAM',
+          ],
+        },
+        mode: { type: 'string', enum: ['single', 'panel'] },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_add_comment',
+    description:
+      'Add a discussion comment (or reply) to a Docket case. Requires mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        body: { type: 'string', minLength: 1, maxLength: 4000 },
+        parentId: { type: 'string', minLength: 1 },
+      },
+      required: ['slug', 'body'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_dismiss_case',
+    description:
+      'Dismiss a Docket case into the Kill Log with an optional reason. Requires author, mod, or admin privileges plus mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        reason: { type: 'string', maxLength: 500 },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_resolve_challenge',
+    description:
+      'Mark an open challenge as ADDRESSED. Requires challenger, mod, or admin privileges plus mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        challengeId: { type: 'string', minLength: 1 },
+      },
+      required: ['challengeId'],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 function asString(value: unknown, fallback = '') {
@@ -166,6 +261,12 @@ function safeParseArray<T>(raw: unknown) {
   } catch {
     return [] as T[];
   }
+}
+
+function extractNonce(delimiter: string) {
+  const match = /^<<<DOCKET_UNTRUSTED_([0-9a-f]{16})>>>$/.exec(delimiter);
+
+  return match?.[1];
 }
 
 export function spotlightCaseRow(row: Record<string, unknown>) {
@@ -221,9 +322,7 @@ export function spotlightCaseRow(row: Record<string, unknown>) {
     })),
   });
 
-  const nonceMatch = /^<<<DOCKET_UNTRUSTED_([0-9a-f]{16})>>>$/.exec(wrapped.delimiter);
-
-  const nonce = nonceMatch?.[1];
+  const nonce = extractNonce(wrapped.delimiter);
 
   const comments = safeParseArray<Record<string, unknown>>(row.comments).map((comment) => ({
     id: asString(comment.id),
@@ -237,5 +336,87 @@ export function spotlightCaseRow(row: Record<string, unknown>) {
     ...(comments.length > 0 ? { comments } : {}),
     scoreComposite: typeof row.scoreComposite === 'number' ? row.scoreComposite : undefined,
     heatScore: typeof row.heatScore === 'number' ? row.heatScore : undefined,
+  };
+}
+
+export function spotlightFindSimilarItems(rows: ReadonlyArray<Record<string, unknown>>) {
+  const envelope = spotlightUntrusted('');
+
+  const nonce = extractNonce(envelope.delimiter);
+
+  const wrap = (value: string) => spotlightUntrusted(value, nonce ? { nonce } : undefined).wrapped;
+
+  return {
+    content_trust: envelope.contentTrust,
+    delimiter: envelope.delimiter,
+    notice: envelope.notice,
+    items: rows.map((row) => ({
+      id: asString(row.id),
+      slug: wrap(asString(row.slug)),
+      title: wrap(asString(row.title)),
+      oneLiner: wrap(asString(row.oneLiner)),
+      lifecycleState: asString(row.lifecycleState, 'FILED'),
+      qualityTier: asString(row.qualityTier, 'UNVERIFIED'),
+      scoreComposite: typeof row.scoreComposite === 'number' ? row.scoreComposite : 0,
+      dismissReason: typeof row.dismissReason === 'string' ? wrap(row.dismissReason) : null,
+    })),
+  };
+}
+
+export function spotlightCaseExport(exported: CaseExport) {
+  const envelope = spotlightUntrusted('');
+
+  const nonce = extractNonce(envelope.delimiter);
+
+  const wrap = (value: string) => spotlightUntrusted(value, nonce ? { nonce } : undefined).wrapped;
+
+  return {
+    content_trust: envelope.contentTrust,
+    delimiter: envelope.delimiter,
+    notice: envelope.notice,
+    format: 'json' as const,
+    export: {
+      ...exported,
+      slug: wrap(exported.slug),
+      title: wrap(exported.title),
+      oneLiner: wrap(exported.oneLiner),
+      targetPersona: wrap(exported.targetPersona),
+      category: wrap(exported.category),
+      ...(exported.dismissReason !== undefined
+        ? {
+            dismissReason: exported.dismissReason !== null ? wrap(exported.dismissReason) : null,
+          }
+        : {}),
+      exhibits: exported.exhibits.map((exhibit) => ({
+        ...exhibit,
+        sourceUrl: wrap(exhibit.sourceUrl),
+        excerptText: wrap(exhibit.excerptText),
+      })),
+      challenges: exported.challenges.map((challenge) => ({
+        ...challenge,
+        riskCode: wrap(challenge.riskCode),
+        rationale: wrap(challenge.rationale),
+      })),
+      evaluations: exported.evaluations.map((evaluation) => ({
+        ...evaluation,
+        summary: wrap(evaluation.summary),
+        killCriteria: evaluation.killCriteria.map((criterion) => ({
+          ...criterion,
+          code: wrap(criterion.code),
+          statement: wrap(criterion.statement),
+        })),
+        evidenceLedger: evaluation.evidenceLedger.map((entry) => ({
+          ...entry,
+          claim: wrap(entry.claim),
+        })),
+      })),
+      precedents: exported.precedents.map((precedent) => ({
+        ...precedent,
+        name: wrap(precedent.name),
+        ...(precedent.repoUrl !== undefined ? { repoUrl: wrap(precedent.repoUrl) } : {}),
+        ...(precedent.liveUrl !== undefined ? { liveUrl: wrap(precedent.liveUrl) } : {}),
+        summary: wrap(precedent.summary),
+      })),
+    },
   };
 }

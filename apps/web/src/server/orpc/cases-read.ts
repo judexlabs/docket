@@ -1,6 +1,7 @@
 import { ORPCError } from '@orpc/server';
 import { and, asc, desc, eq, getTableColumns, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import type { DocketDb } from '../../db/index.ts';
 import {
   caseVotes,
   cases,
@@ -128,6 +129,135 @@ function decodeCursor(raw: string | undefined) {
   }
 }
 
+export async function queryPublicCasesPage(
+  db: DocketDb,
+  input: {
+    sort: z.infer<typeof ListSortSchema>;
+    category?: string;
+    query?: string;
+    cursor?: string;
+    limit?: number;
+  },
+  opts?: { defaultLimit?: number; maxLimit?: number },
+) {
+  const maxLimit = opts?.maxLimit ?? MAX_PAGE_LIMIT;
+
+  const defaultLimit = opts?.defaultLimit ?? DEFAULT_PAGE_LIMIT;
+
+  const limit = Math.min(maxLimit, Math.max(1, input.limit ?? defaultLimit));
+
+  const conditions = [isNull(cases.deletedAt), isNull(cases.hiddenAt)];
+
+  if (input.category) {
+    conditions.push(eq(cases.category, input.category));
+  }
+
+  if (input.sort === 'top') {
+    conditions.push(eq(cases.lifecycleState, 'VIABLE'));
+  } else if (input.sort === 'challenged') {
+    conditions.push(eq(cases.lifecycleState, 'CHALLENGED'));
+  } else if (input.sort === 'kill_log') {
+    conditions.push(eq(cases.lifecycleState, 'DISMISSED'));
+  } else if (input.sort === 'precedents') {
+    conditions.push(eq(cases.lifecycleState, 'PRECEDENT'));
+  }
+
+  const trimmedQuery = input.query?.trim() ?? '';
+
+  if (trimmedQuery.length > 0) {
+    const ftsQuery = buildFts5Query(trimmedQuery);
+
+    if (!ftsQuery) {
+      return { items: [], nextCursor: null };
+    }
+
+    conditions.push(
+      sql`exists (select 1 from cases_fts where cases_fts.rowid = "cases"."rowid" and cases_fts match ${ftsQuery})`,
+    );
+  }
+
+  const cursor = decodeCursor(input.cursor);
+
+  const sortColumn =
+    input.sort === 'newest'
+      ? cases.createdAt
+      : input.sort === 'kill_log' || input.sort === 'precedents'
+        ? cases.updatedAt
+        : input.sort === 'top'
+          ? cases.scoreComposite
+          : cases.heatScore;
+
+  if (cursor) {
+    const pageClause = or(
+      lt(sortColumn, cursor.v),
+      and(eq(sortColumn, cursor.v), lt(cases.id, cursor.id)),
+    );
+
+    if (pageClause) {
+      conditions.push(pageClause);
+    }
+  }
+
+  const rows = await db
+    .select({
+      id: cases.id,
+      slug: cases.slug,
+      authorId: cases.authorId,
+      title: cases.title,
+      oneLiner: cases.oneLiner,
+      targetPersona: cases.targetPersona,
+      category: cases.category,
+      lifecycleState: cases.lifecycleState,
+      qualityTier: cases.qualityTier,
+      scoreComposite: cases.scoreComposite,
+      scoreEvidence: cases.scoreEvidence,
+      scoreMarket: cases.scoreMarket,
+      scoreMoat: cases.scoreMoat,
+      scoreRisk: cases.scoreRisk,
+      heatScore: cases.heatScore,
+      exhibitCount: cases.exhibitCount,
+      verifiedExhibitCount: cases.verifiedExhibitCount,
+      challengeCount: cases.challengeCount,
+      commentCount: cases.commentCount,
+      precedentCount: cases.precedentCount,
+      voteScore: cases.voteScore,
+      dismissReason: cases.dismissReason,
+      editedAt: cases.editedAt,
+      createdAt: cases.createdAt,
+      updatedAt: cases.updatedAt,
+      authorHandle: user.handle,
+      authorName: user.name,
+    })
+    .from(cases)
+    .innerJoin(user, eq(cases.authorId, user.id))
+    .where(and(...conditions))
+    .orderBy(desc(sortColumn), desc(cases.id))
+    .limit(limit + 1);
+
+  const hasMore = rows.length > limit;
+
+  const items = hasMore ? rows.slice(0, limit) : rows;
+
+  const last = items.at(-1);
+
+  let nextCursor: string | null = null;
+
+  if (hasMore && last) {
+    const cursorValue =
+      input.sort === 'newest'
+        ? last.createdAt
+        : input.sort === 'kill_log' || input.sort === 'precedents'
+          ? last.updatedAt
+          : input.sort === 'top'
+            ? last.scoreComposite
+            : last.heatScore;
+
+    nextCursor = encodeCursor(cursorValue, last.id);
+  }
+
+  return { items, nextCursor };
+}
+
 export const casesReadProcedures = {
   findSimilar: similarCachedProcedure
     .input(
@@ -189,120 +319,7 @@ export const casesReadProcedures = {
         })
         .default({ sort: 'hot' }),
     )
-    .handler(async ({ input, context }) => {
-      const limit = Math.min(MAX_PAGE_LIMIT, Math.max(1, input.limit ?? DEFAULT_PAGE_LIMIT));
-
-      const conditions = [isNull(cases.deletedAt), isNull(cases.hiddenAt)];
-
-      if (input.category) {
-        conditions.push(eq(cases.category, input.category));
-      }
-
-      if (input.sort === 'top') {
-        conditions.push(eq(cases.lifecycleState, 'VIABLE'));
-      } else if (input.sort === 'challenged') {
-        conditions.push(eq(cases.lifecycleState, 'CHALLENGED'));
-      } else if (input.sort === 'kill_log') {
-        conditions.push(eq(cases.lifecycleState, 'DISMISSED'));
-      } else if (input.sort === 'precedents') {
-        conditions.push(eq(cases.lifecycleState, 'PRECEDENT'));
-      }
-
-      const trimmedQuery = input.query?.trim() ?? '';
-
-      if (trimmedQuery.length > 0) {
-        const ftsQuery = buildFts5Query(trimmedQuery);
-
-        if (!ftsQuery) {
-          return { items: [], nextCursor: null };
-        }
-
-        conditions.push(
-          sql`exists (select 1 from cases_fts where cases_fts.rowid = "cases"."rowid" and cases_fts match ${ftsQuery})`,
-        );
-      }
-
-      const cursor = decodeCursor(input.cursor);
-
-      const sortColumn =
-        input.sort === 'newest'
-          ? cases.createdAt
-          : input.sort === 'kill_log' || input.sort === 'precedents'
-            ? cases.updatedAt
-            : input.sort === 'top'
-              ? cases.scoreComposite
-              : cases.heatScore;
-
-      if (cursor) {
-        const pageClause = or(
-          lt(sortColumn, cursor.v),
-          and(eq(sortColumn, cursor.v), lt(cases.id, cursor.id)),
-        );
-
-        if (pageClause) {
-          conditions.push(pageClause);
-        }
-      }
-
-      const rows = await context.db
-        .select({
-          id: cases.id,
-          slug: cases.slug,
-          authorId: cases.authorId,
-          title: cases.title,
-          oneLiner: cases.oneLiner,
-          targetPersona: cases.targetPersona,
-          category: cases.category,
-          lifecycleState: cases.lifecycleState,
-          qualityTier: cases.qualityTier,
-          scoreComposite: cases.scoreComposite,
-          scoreEvidence: cases.scoreEvidence,
-          scoreMarket: cases.scoreMarket,
-          scoreMoat: cases.scoreMoat,
-          scoreRisk: cases.scoreRisk,
-          heatScore: cases.heatScore,
-          exhibitCount: cases.exhibitCount,
-          verifiedExhibitCount: cases.verifiedExhibitCount,
-          challengeCount: cases.challengeCount,
-          commentCount: cases.commentCount,
-          precedentCount: cases.precedentCount,
-          voteScore: cases.voteScore,
-          dismissReason: cases.dismissReason,
-          editedAt: cases.editedAt,
-          createdAt: cases.createdAt,
-          updatedAt: cases.updatedAt,
-          authorHandle: user.handle,
-          authorName: user.name,
-        })
-        .from(cases)
-        .innerJoin(user, eq(cases.authorId, user.id))
-        .where(and(...conditions))
-        .orderBy(desc(sortColumn), desc(cases.id))
-        .limit(limit + 1);
-
-      const hasMore = rows.length > limit;
-
-      const items = hasMore ? rows.slice(0, limit) : rows;
-
-      const last = items.at(-1);
-
-      let nextCursor: string | null = null;
-
-      if (hasMore && last) {
-        const cursorValue =
-          input.sort === 'newest'
-            ? last.createdAt
-            : input.sort === 'kill_log' || input.sort === 'precedents'
-              ? last.updatedAt
-              : input.sort === 'top'
-                ? last.scoreComposite
-                : last.heatScore;
-
-        nextCursor = encodeCursor(cursorValue, last.id);
-      }
-
-      return { items, nextCursor };
-    }),
+    .handler(async ({ input, context }) => queryPublicCasesPage(context.db, input)),
 
   getBySlug: cachedPublicProcedure
     .input(z.object({ slug: z.string().min(1).max(200) }))

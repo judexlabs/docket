@@ -17,6 +17,7 @@ import { assertCaseReadable } from './case-visibility.ts';
 import { casesReadProcedures } from './cases-read.ts';
 import { casesUpdateProcedures, resolveCaseActorRole } from './cases-update.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, requireModOrAdmin } from './context.ts';
+import { dossierReadProcedures } from './dossier-read.ts';
 
 function slugifyTitle(title: string) {
   const base = title
@@ -33,6 +34,7 @@ function slugifyTitle(title: string) {
 
 export const casesRouter = {
   ...casesReadProcedures,
+  ...dossierReadProcedures,
   ...casesUpdateProcedures,
 
   create: mutationProcedure.input(CaseInputSchema).handler(async ({ input, context }) => {

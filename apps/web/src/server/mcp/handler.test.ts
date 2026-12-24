@@ -80,10 +80,16 @@ const EXPECTED_TOOLS = [
   'docket_search_cases',
   'docket_search_kill_log',
   'docket_get_case',
+  'docket_find_similar',
+  'docket_export_case',
   'docket_file_case',
   'docket_add_exhibit',
   'docket_add_challenge',
   'docket_add_precedent',
+  'docket_trigger_evaluation',
+  'docket_add_comment',
+  'docket_dismiss_case',
+  'docket_resolve_challenge',
 ];
 
 describe('remote stateless Streamable HTTP /api/mcp', () => {
@@ -120,7 +126,12 @@ describe('remote stateless Streamable HTTP /api/mcp', () => {
     const initBody = (await initRes.json()) as JsonRpcResponse;
 
     expect(initBody.result?.protocolVersion).toBe('2025-03-26');
-    expect((initBody.result?.capabilities as Record<string, unknown>)?.tools).toBeDefined();
+
+    expect(initBody.result?.capabilities).toEqual({
+      tools: {},
+      resources: {},
+      prompts: {},
+    });
 
     const notifyRes = await mcpPost(env, {
       jsonrpc: '2.0',

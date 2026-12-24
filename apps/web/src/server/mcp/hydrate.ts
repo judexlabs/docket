@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { DocketDb } from '../../db/index.ts';
 import { challenges, comments, evaluations, exhibits, precedents, user } from '../../db/schema.ts';
-import { spotlightFullCase } from './tool-defs.ts';
+import { spotlightFullCase } from './spotlight.ts';
 
 const MAX_CHILDREN_PER_CASE = 50;
 
@@ -46,9 +46,9 @@ export interface HydratableCaseSummary {
   updatedAt: number;
 }
 
-export async function hydratePublicCasesBatch(
+export async function hydratePublicCaseRowsBatch<T extends HydratableCaseSummary>(
   db: DocketDb,
-  items: ReadonlyArray<HydratableCaseSummary>,
+  items: ReadonlyArray<T>,
 ) {
   if (items.length === 0) {
     return [];
@@ -162,14 +162,21 @@ export async function hydratePublicCasesBatch(
 
   const precedentsByCase = groupByCaseId(precedentRows);
 
-  return items.map((item) =>
-    spotlightFullCase({
-      ...item,
-      exhibits: exhibitsByCase.get(item.id) ?? [],
-      challenges: challengesByCase.get(item.id) ?? [],
-      evaluations: evaluationsByCase.get(item.id) ?? [],
-      comments: commentsByCase.get(item.id) ?? [],
-      precedents: precedentsByCase.get(item.id) ?? [],
-    }),
-  );
+  return items.map((item) => ({
+    ...item,
+    exhibits: exhibitsByCase.get(item.id) ?? [],
+    challenges: challengesByCase.get(item.id) ?? [],
+    evaluations: evaluationsByCase.get(item.id) ?? [],
+    comments: commentsByCase.get(item.id) ?? [],
+    precedents: precedentsByCase.get(item.id) ?? [],
+  }));
+}
+
+export async function hydratePublicCasesBatch(
+  db: DocketDb,
+  items: ReadonlyArray<HydratableCaseSummary>,
+) {
+  const rows = await hydratePublicCaseRowsBatch(db, items);
+
+  return rows.map((row) => spotlightFullCase(row));
 }

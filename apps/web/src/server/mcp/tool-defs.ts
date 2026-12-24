@@ -1,22 +1,9 @@
 import {
   CaseInputSchema,
-  type ChallengeBasis,
   ChallengeInputSchema,
-  type ChallengeSeverity,
-  type ChallengeStatus,
-  type EvaluationVerdict,
-  type EvidenceLedgerEntry,
   ExhibitInputSchema,
-  type KillCriterion,
-  type LifecycleState,
-  type PanelRole,
+  PanelRoleSchema,
   PrecedentInputSchema,
-  type PrecedentOutcome,
-  type QualityTier,
-  type SignalType,
-  type VerificationStatus,
-  formatMcpCasePayload,
-  spotlightUntrusted,
 } from '@judexlabs/docket-protocol';
 import { z } from 'zod';
 
@@ -41,6 +28,17 @@ const GetCaseInputSchema = z.object({
   slug: z.string().min(1).max(200),
 });
 
+const FindSimilarInputSchema = z.object({
+  title: z.string().min(1).max(200),
+  oneLiner: z.string().max(400).optional(),
+  limit: z.number().int().min(1).max(5).optional(),
+});
+
+const ExportCaseInputSchema = z.object({
+  slug: z.string().min(1).max(200),
+  format: z.enum(['json', 'markdown']).default('json'),
+});
+
 const AddExhibitMcpInputSchema = ExhibitInputSchema.extend({
   slug: z.string().min(1).max(200),
 });
@@ -53,10 +51,33 @@ const AddPrecedentMcpInputSchema = PrecedentInputSchema.extend({
   slug: z.string().min(1).max(200),
 });
 
+const TriggerEvaluationInputSchema = z.object({
+  slug: z.string().min(1).max(200),
+  panelRole: PanelRoleSchema.default('INTAKE_TRIAGE'),
+  mode: z.enum(['single', 'panel']).default('single'),
+});
+
+const AddCommentInputSchema = z.object({
+  slug: z.string().min(1).max(200),
+  body: z.string().trim().min(1).max(4000),
+  parentId: z.string().min(1).optional(),
+});
+
+const DismissCaseInputSchema = z.object({
+  slug: z.string().min(1).max(200),
+  reason: z.string().max(500).optional(),
+});
+
+const ResolveChallengeInputSchema = z.object({
+  challengeId: z.string().min(1),
+});
+
 export const READ_TOOL_NAMES = new Set([
   'docket_search_cases',
   'docket_search_kill_log',
   'docket_get_case',
+  'docket_find_similar',
+  'docket_export_case',
 ]);
 
 export const WRITE_TOOL_NAMES = new Set([
@@ -64,6 +85,10 @@ export const WRITE_TOOL_NAMES = new Set([
   'docket_add_exhibit',
   'docket_add_challenge',
   'docket_add_precedent',
+  'docket_trigger_evaluation',
+  'docket_add_comment',
+  'docket_dismiss_case',
+  'docket_resolve_challenge',
 ]);
 
 export const MCP_TOOL_LIST = [
@@ -109,6 +134,35 @@ export const MCP_TOOL_LIST = [
       type: 'object',
       properties: {
         slug: { type: 'string', minLength: 1, maxLength: 200 },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_find_similar',
+    description:
+      'Check for similar existing Docket cases (prioritizing Kill Log and precedents) before filing or building.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        oneLiner: { type: 'string', maxLength: 400 },
+        limit: { type: 'integer', minimum: 1, maximum: 5 },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_export_case',
+    description:
+      'Export a canonical CC BY-SA 4.0 Docket case dossier (schemaVersion 1.1.0, excluding REJECTED precedents) as JSON or Markdown.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        format: { type: 'string', enum: ['json', 'markdown'] },
       },
       required: ['slug'],
       additionalProperties: false,
@@ -196,6 +250,71 @@ export const MCP_TOOL_LIST = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'docket_trigger_evaluation',
+    description:
+      'Trigger a single-seat AI evaluation or 4-seat panel review on a Docket case. Requires mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        panelRole: {
+          type: 'string',
+          enum: [
+            'INTAKE_TRIAGE',
+            'DISTRIBUTION_RED_TEAM',
+            'MONETIZATION_RED_TEAM',
+            'MOAT_RED_TEAM',
+          ],
+        },
+        mode: { type: 'string', enum: ['single', 'panel'] },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_add_comment',
+    description:
+      'Add a discussion comment (or reply) to a Docket case. Requires mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        body: { type: 'string', minLength: 1, maxLength: 4000 },
+        parentId: { type: 'string', minLength: 1 },
+      },
+      required: ['slug', 'body'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_dismiss_case',
+    description:
+      'Dismiss a Docket case into the Kill Log with an optional reason. Requires author, mod, or admin privileges plus mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', minLength: 1, maxLength: 200 },
+        reason: { type: 'string', maxLength: 500 },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'docket_resolve_challenge',
+    description:
+      'Mark an open challenge as ADDRESSED. Requires challenger, mod, or admin privileges plus mcp:write and cases:write.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        challengeId: { type: 'string', minLength: 1 },
+      },
+      required: ['challengeId'],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 export function parseToolInput(toolName: string, rawArgs: unknown) {
@@ -211,6 +330,10 @@ export function parseToolInput(toolName: string, rawArgs: unknown) {
       };
     case 'docket_get_case':
       return { name: 'docket_get_case' as const, data: GetCaseInputSchema.parse(input) };
+    case 'docket_find_similar':
+      return { name: 'docket_find_similar' as const, data: FindSimilarInputSchema.parse(input) };
+    case 'docket_export_case':
+      return { name: 'docket_export_case' as const, data: ExportCaseInputSchema.parse(input) };
     case 'docket_file_case':
       return { name: 'docket_file_case' as const, data: CaseInputSchema.parse(input) };
     case 'docket_add_exhibit':
@@ -225,244 +348,21 @@ export function parseToolInput(toolName: string, rawArgs: unknown) {
         name: 'docket_add_precedent' as const,
         data: AddPrecedentMcpInputSchema.parse(input),
       };
+    case 'docket_trigger_evaluation':
+      return {
+        name: 'docket_trigger_evaluation' as const,
+        data: TriggerEvaluationInputSchema.parse(input),
+      };
+    case 'docket_add_comment':
+      return { name: 'docket_add_comment' as const, data: AddCommentInputSchema.parse(input) };
+    case 'docket_dismiss_case':
+      return { name: 'docket_dismiss_case' as const, data: DismissCaseInputSchema.parse(input) };
+    case 'docket_resolve_challenge':
+      return {
+        name: 'docket_resolve_challenge' as const,
+        data: ResolveChallengeInputSchema.parse(input),
+      };
     default:
       return null;
   }
-}
-
-function safeParseJsonArray<T>(raw: string) {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function extractNonce(delimiter: string) {
-  const match = /^<<<DOCKET_UNTRUSTED_([0-9a-f]{16})>>>$/.exec(delimiter);
-
-  return match?.[1];
-}
-
-interface CaseSummaryRow {
-  id: string;
-  slug: string;
-  title: string;
-  oneLiner: string;
-  targetPersona: string;
-  category: string;
-  lifecycleState: string;
-  qualityTier: string;
-  scoreComposite: number;
-  scoreEvidence: number;
-  scoreMarket: number;
-  scoreMoat: number;
-  scoreRisk: number;
-  heatScore: number;
-  exhibitCount: number;
-  verifiedExhibitCount: number;
-  challengeCount: number;
-  commentCount: number;
-  precedentCount: number;
-  voteScore: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export function spotlightCaseListItem(row: CaseSummaryRow) {
-  const wrapped = formatMcpCasePayload({
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    oneLiner: row.oneLiner,
-    targetPersona: row.targetPersona,
-    category: row.category,
-    lifecycleState: row.lifecycleState as LifecycleState,
-    qualityTier: row.qualityTier as QualityTier,
-    exhibits: [],
-    challenges: [],
-    evaluations: [],
-    precedents: [],
-  });
-
-  return {
-    ...wrapped,
-    scores: {
-      composite: row.scoreComposite,
-      evidenceStrength: row.scoreEvidence,
-      marketSignal: row.scoreMarket,
-      executionMoat: row.scoreMoat,
-      survivalRisk: row.scoreRisk,
-      heatScore: row.heatScore,
-    },
-    counts: {
-      exhibits: row.exhibitCount,
-      verifiedExhibits: row.verifiedExhibitCount,
-      challenges: row.challengeCount,
-      comments: row.commentCount,
-      precedents: row.precedentCount,
-      voteScore: row.voteScore,
-    },
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-interface FullCaseRow extends CaseSummaryRow {
-  bodyText?: string;
-  exhibits: ReadonlyArray<{
-    id: string;
-    signalType: string;
-    sourceUrl: string;
-    excerptText: string;
-    snapshotSha256: string | null;
-    httpStatus: number | null;
-    verificationStatus: string;
-    authorHandle?: string;
-    authorName?: string;
-  }>;
-  challenges: ReadonlyArray<{
-    id: string;
-    basis: string;
-    riskCode: string;
-    severity: string;
-    rationale: string;
-    linkedExhibitIdsJson: string;
-    status: string;
-    authorHandle?: string;
-    authorName?: string;
-  }>;
-  evaluations: ReadonlyArray<{
-    id: string;
-    panelRole: string;
-    verdict: string;
-    summary: string;
-    killCriteriaJson: string;
-    evidenceLedgerJson: string;
-  }>;
-  precedents: ReadonlyArray<{
-    id: string;
-    name: string;
-    repoUrl: string | null;
-    liveUrl: string | null;
-    outcome: string;
-    summary: string;
-    authorHandle?: string;
-    authorName?: string;
-  }>;
-  comments: ReadonlyArray<{
-    id: string;
-    parentId: string | null;
-    bodyText: string;
-    createdAt: number;
-    authorHandle?: string;
-    authorName?: string;
-  }>;
-}
-
-export function spotlightFullCase(row: FullCaseRow) {
-  const wrapped = formatMcpCasePayload({
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    oneLiner: row.oneLiner,
-    targetPersona: row.targetPersona,
-    category: row.category,
-    lifecycleState: row.lifecycleState as LifecycleState,
-    qualityTier: row.qualityTier as QualityTier,
-    bodyText: row.bodyText,
-    exhibits: row.exhibits.map((exhibit) => ({
-      id: exhibit.id,
-      signalType: exhibit.signalType as SignalType,
-      sourceUrl: exhibit.sourceUrl,
-      excerptText: exhibit.excerptText,
-      snapshotSha256: exhibit.snapshotSha256,
-      verificationStatus: exhibit.verificationStatus as VerificationStatus,
-      httpStatus: exhibit.httpStatus,
-    })),
-    challenges: row.challenges.map((challenge) => ({
-      id: challenge.id,
-      basis: challenge.basis as ChallengeBasis,
-      riskCode: challenge.riskCode,
-      severity: challenge.severity as ChallengeSeverity,
-      rationale: challenge.rationale,
-      linkedExhibitIds: safeParseJsonArray<string>(challenge.linkedExhibitIdsJson),
-      status: challenge.status as ChallengeStatus,
-    })),
-    evaluations: row.evaluations.map((evaluation) => ({
-      id: evaluation.id,
-      panelRole: evaluation.panelRole as PanelRole,
-      verdict: evaluation.verdict as EvaluationVerdict,
-      summary: evaluation.summary,
-      killCriteria: safeParseJsonArray<KillCriterion>(evaluation.killCriteriaJson),
-      evidenceLedger: safeParseJsonArray<EvidenceLedgerEntry>(evaluation.evidenceLedgerJson),
-    })),
-    precedents: row.precedents.map((precedent) => ({
-      id: precedent.id,
-      name: precedent.name,
-      repoUrl: precedent.repoUrl ?? undefined,
-      liveUrl: precedent.liveUrl ?? undefined,
-      outcome: precedent.outcome as PrecedentOutcome,
-      summary: precedent.summary,
-    })),
-  });
-
-  const nonce = extractNonce(wrapped.delimiter);
-
-  const wrapOptionalAuthor = (item: { authorHandle?: string; authorName?: string }) => ({
-    ...(item.authorHandle !== undefined
-      ? {
-          authorHandle: spotlightUntrusted(item.authorHandle, nonce ? { nonce } : undefined)
-            .wrapped,
-        }
-      : {}),
-    ...(item.authorName !== undefined
-      ? {
-          authorName: spotlightUntrusted(item.authorName, nonce ? { nonce } : undefined).wrapped,
-        }
-      : {}),
-  });
-
-  return {
-    ...wrapped,
-    exhibits: wrapped.exhibits.map((exhibit, index) => ({
-      ...exhibit,
-      ...wrapOptionalAuthor(row.exhibits[index] ?? {}),
-    })),
-    challenges: wrapped.challenges.map((challenge, index) => ({
-      ...challenge,
-      ...wrapOptionalAuthor(row.challenges[index] ?? {}),
-    })),
-    precedents: wrapped.precedents.map((precedent, index) => ({
-      ...precedent,
-      ...wrapOptionalAuthor(row.precedents[index] ?? {}),
-    })),
-    scores: {
-      composite: row.scoreComposite,
-      evidenceStrength: row.scoreEvidence,
-      marketSignal: row.scoreMarket,
-      executionMoat: row.scoreMoat,
-      survivalRisk: row.scoreRisk,
-      heatScore: row.heatScore,
-    },
-    counts: {
-      exhibits: row.exhibitCount,
-      verifiedExhibits: row.verifiedExhibitCount,
-      challenges: row.challengeCount,
-      comments: row.commentCount,
-      precedents: row.precedentCount,
-      voteScore: row.voteScore,
-    },
-    comments: row.comments.map((comment) => ({
-      id: comment.id,
-      parentId: comment.parentId,
-      bodyText: spotlightUntrusted(comment.bodyText, nonce ? { nonce } : undefined).wrapped,
-      createdAt: comment.createdAt,
-      ...wrapOptionalAuthor(comment),
-    })),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
 }

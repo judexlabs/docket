@@ -1,5 +1,6 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { registerDocketResourcesAndPrompts } from './resources-prompts.ts';
 import { readStoredMcpConfig, registerDocketTools, resolveMcpConfig } from './tools.ts';
 
 export interface CreateDocketMcpServerOptions {
@@ -36,10 +37,12 @@ export function createDocketMcpServer(options?: CreateDocketMcpServerOptions) {
 
   const server = new Server(
     { name: 'docket-mcp', version: '0.1.0' },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: {}, resources: {}, prompts: {} } },
   );
 
   registerDocketTools(server, config, options?.fetchImpl);
+
+  registerDocketResourcesAndPrompts(server, config, options?.fetchImpl);
 
   return server;
 }
