@@ -2,9 +2,11 @@ import type {
   CaseInput,
   ChallengeInput,
   ExhibitInput,
+  PanelRole,
   PrecedentInput,
 } from '@judexlabs/docket-protocol';
 import { validateApiBaseUrl } from './config.ts';
+import type { CaseDossier, SimilarCaseItem } from './format.ts';
 
 export class DocketHttpError extends Error {
   readonly status: number;
@@ -120,27 +122,26 @@ export function createDocketHttpClient(options: DocketClientOptions) {
         nextCursor: string | null;
       }>('cases/list', input),
 
-    getCaseBySlug: (slug: string) =>
-      callRpc<{
-        id: string;
-        slug: string;
-        title: string;
-        oneLiner?: string;
-        targetPersona?: string;
-        category?: string;
-        lifecycleState?: string;
-        qualityTier?: string;
-        exhibits?: unknown[];
-        challenges?: unknown[];
-        evaluations?: unknown[];
-        precedents?: unknown[];
-      }>('cases/getBySlug', { slug }),
+    getCaseBySlug: (slug: string) => callRpc<CaseDossier>('cases/getBySlug', { slug }),
+
+    findSimilar: (input: { title: string; oneLiner?: string; limit?: number }) =>
+      callRpc<SimilarCaseItem[]>('cases/findSimilar', input),
+
+    exportCase: (slug: string) => callRpc<unknown>('cases/export', { slug }),
 
     createCase: (input: CaseInput) =>
       callRpc<{ id: string; slug: string; lifecycleState: string; qualityTier: string }>(
         'cases/create',
         input,
       ),
+
+    dismissCase: (input: { caseId: string; reason?: string }) =>
+      callRpc<{
+        id: string;
+        slug?: string;
+        lifecycleState: string;
+        dismissReason?: string | null;
+      }>('cases/dismiss', input),
 
     addExhibit: (input: ExhibitInput & { caseId: string }) =>
       callRpc<{ id: string; verificationStatus: string; snapshotSha256: string }>(
@@ -150,6 +151,35 @@ export function createDocketHttpClient(options: DocketClientOptions) {
 
     addChallenge: (input: ChallengeInput & { caseId: string }) =>
       callRpc<{ id: string; status: string; severity: string }>('challenges/add', input),
+
+    resolveChallenge: (input: { challengeId: string }) =>
+      callRpc<{ id: string; caseId?: string; status: string }>('challenges/resolve', input),
+
+    addComment: (input: { caseId: string; parentId?: string; bodyJson: Record<string, unknown> }) =>
+      callRpc<{ id: string; caseId?: string; parentId?: string | null; createdAt?: number }>(
+        'comments/add',
+        input,
+      ),
+
+    triggerEvaluation: (input: { caseId: string; panelRole: PanelRole }) =>
+      callRpc<{
+        id: string;
+        caseId?: string;
+        panelRole: string;
+        verdict: string;
+        modelId?: string;
+        summary?: string;
+      }>('evaluations/trigger', input),
+
+    triggerPanel: (input: { caseId: string }) =>
+      callRpc<{
+        id: string;
+        caseId?: string;
+        status: string;
+        seatsCompleted?: number;
+        seatsTotal?: number;
+        consensusVerdict?: string | null;
+      }>('evaluations/triggerPanel', input),
 
     addPrecedent: (input: PrecedentInput & { caseId: string }) =>
       callRpc<{ id: string; outcome: string }>('precedents/add', input),

@@ -14,6 +14,8 @@ import {
 } from './args.ts';
 import { createDocketHttpClient } from './client.ts';
 import { DEFAULT_API_URL, readCliConfig, resolveRuntimeConfig, writeCliConfig } from './config.ts';
+import { formatCaseDossier } from './format.ts';
+import { dispatchWorkflowCommand } from './workflow-commands.ts';
 
 export interface RunCliDeps {
   configPath?: string;
@@ -163,15 +165,7 @@ async function handleInspect(
     return;
   }
 
-  writeOut(`${dossier.title} (${dossier.slug})`);
-
-  writeOut(
-    `State: ${dossier.lifecycleState ?? 'UNKNOWN'} | Tier: ${dossier.qualityTier ?? 'UNKNOWN'}`,
-  );
-
-  if (dossier.oneLiner) {
-    writeOut(dossier.oneLiner);
-  }
+  writeOut(formatCaseDossier(dossier));
 }
 
 async function handleFile(
@@ -399,8 +393,19 @@ export async function runCli(argv: string[], deps: RunCliDeps = {}) {
         await handlePrecedentAdd(tail, deps, writeOut, trackSecret);
 
         return 0;
-      default:
+      default: {
+        const handled = await dispatchWorkflowCommand(command, argv.slice(1), {
+          createClient: (urlOverride) => createClientForRequest(deps, urlOverride, trackSecret),
+          writeOut,
+          readStdin: deps.readStdin ?? readDefaultStdin,
+        });
+
+        if (handled) {
+          return 0;
+        }
+
         throw new Error(`Unknown command: ${command}`);
+      }
     }
   } catch (error) {
     writeErr(formatError(error, knownSecrets));

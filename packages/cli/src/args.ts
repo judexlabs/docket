@@ -5,10 +5,16 @@ export const HELP_TEXT = [
   '  login --key <key> [--url <base>]',
   '  search [query] [--dismissed] [--sort hot|top|challenged|kill_log|precedents|newest] [--category <cat>] [--limit <n>] [--url <base>] [--json]',
   '  inspect <slug> [--url <base>] [--json]',
+  '  similar <query> [--one-liner <text>] [--limit <n>] [--url <base>] [--json]',
+  '  export <slug> [--format json|md] [--out <path>] [--url <base>]',
   '  file --title <t> --one-liner <o> --persona <p> --category <c> [--body <text|->] [--url <base>] [--json]',
   '  exhibit add <slug> --type <signalType> --url <sourceUrl> --excerpt <text> [--api-url <base>] [--json]',
   '  challenge <slug> --basis <EVIDENCE|HYPOTHESIS> --risk-code <code> --severity <CRITICAL|HIGH|MEDIUM> --rationale <text> [--exhibit <id>...] [--api-url <base>] [--json]',
   '  precedent add <slug> --name <n> --outcome <outcome> --summary <s> [--repo-url <u>] [--live-url <u>] [--api-url <base>] [--json]',
+  '  evaluate <slug> [--role <INTAKE_TRIAGE|DISTRIBUTION_RED_TEAM|MONETIZATION_RED_TEAM|MOAT_RED_TEAM> | --panel] [--url <base>] [--json]',
+  '  comment <slug> --body <text|-> [--parent <id>] [--url <base>] [--json]',
+  '  dismiss <slug> [--reason <text>] [--url <base>] [--json]',
+  '  resolve <challengeId> [--url <base>] [--json]',
 ].join('\n');
 
 interface ParsedArgs {
