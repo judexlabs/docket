@@ -160,7 +160,7 @@ describe('discovery endpoints', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('application/xml');
-    expect(response.headers.get('cache-control')).toContain('public');
+    expect(response.headers.get('cache-control')).toBe('public, s-maxage=3600');
 
     const xml = await response.text();
 
@@ -315,6 +315,10 @@ describe('discovery endpoints', () => {
 
     expect(killRes.status).toBe(200);
     expect(killRes.headers.get('content-type')).toContain('application/atom+xml');
+
+    expect(killRes.headers.get('cache-control')).toBe(
+      'public, s-maxage=300, stale-while-revalidate=600',
+    );
 
     const xml = await killRes.text();
 

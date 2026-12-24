@@ -260,13 +260,15 @@ async function loadFontsFromR2(bucket: R2Bucket | undefined) {
         }
       }
 
-      if (loaded.length > 0) {
+      if (loaded.length === OG_FONT_KEYS.length) {
         cachedFonts = loaded;
-      } else {
-        fontsLoadPromise = null;
+
+        return loaded;
       }
 
-      return loaded;
+      fontsLoadPromise = null;
+
+      return [] as Uint8Array<ArrayBuffer>[];
     })
     .catch(() => {
       fontsLoadPromise = null;

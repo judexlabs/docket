@@ -11,7 +11,7 @@ const FEED_LIMIT = 50;
 
 const MAX_CATEGORY_LENGTH = 64;
 
-const SITEMAP_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
+const FEED_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
 
 const STATIC_TEXT_CACHE_CONTROL = 'public, s-maxage=3600';
 
@@ -130,7 +130,7 @@ export async function handleSitemapRequest(env: DocketEnv) {
     status: 200,
     headers: {
       'content-type': 'application/xml; charset=utf-8',
-      'cache-control': SITEMAP_CACHE_CONTROL,
+      'cache-control': STATIC_TEXT_CACHE_CONTROL,
     },
   });
 }
@@ -335,7 +335,7 @@ export async function handleFeedRequest(request: Request, env: DocketEnv) {
     status: 200,
     headers: {
       'content-type': 'application/atom+xml; charset=utf-8',
-      'cache-control': SITEMAP_CACHE_CONTROL,
+      'cache-control': FEED_CACHE_CONTROL,
     },
   });
 }

@@ -218,6 +218,54 @@ describe('OG image card generator and handler', () => {
     ]);
   });
 
+  it('does not poison isolate cache on partial R2 font load and caches once all 4 fonts exist', async () => {
+    const fakeFont = new Uint8Array([0x00, 0x01, 0x00, 0x00]);
+
+    const entries: Record<string, Uint8Array> = {
+      'assets/fonts/Inter-Regular.ttf': fakeFont,
+      'assets/fonts/Inter-Bold.ttf': fakeFont,
+    };
+
+    const { bucket, getCalls } = createFakeR2Bucket(entries);
+
+    const { env, db } = createTestEnv(bucket);
+
+    await seedOgFixtures(db);
+
+    const renderedFontCounts: number[] = [];
+
+    const opts = {
+      async renderPng(_svg: string, fontBuffers: Uint8Array[]) {
+        renderedFontCounts.push(fontBuffers.length);
+
+        return FAKE_PNG_BYTES;
+      },
+    };
+
+    const partialRes = await handleOgImageRequest('cjk-evidence-card.png', env, opts);
+
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.headers.get('content-type')).toContain('image/svg+xml');
+    expect(partialRes.headers.get('cache-control')).toBe('public, s-maxage=300');
+    expect(renderedFontCounts).toEqual([]);
+    expect(getCalls).toHaveLength(4);
+
+    entries['assets/fonts/JetBrainsMono-Regular.ttf'] = fakeFont;
+    entries['assets/fonts/NotoSansSC-Regular.ttf'] = fakeFont;
+
+    const completeFirst = await handleOgImageRequest('cjk-evidence-card.png', env, opts);
+
+    const completeSecond = await handleOgImageRequest('cjk-evidence-card.png', env, opts);
+
+    expect(completeFirst.status).toBe(200);
+    expect(completeFirst.headers.get('content-type')).toBe('image/png');
+    expect(completeFirst.headers.get('cache-control')).toBe('public, s-maxage=3600');
+    expect(completeSecond.status).toBe(200);
+    expect(completeSecond.headers.get('content-type')).toBe('image/png');
+    expect(renderedFontCounts).toEqual([4, 4]);
+    expect(getCalls).toHaveLength(8);
+  });
+
   it('degrades gracefully without 500 when R2 is unbound or empty', async () => {
     const emptyR2 = createFakeR2Bucket({});
 
