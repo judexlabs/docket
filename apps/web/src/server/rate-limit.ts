@@ -12,6 +12,7 @@ export type RateLimitAction =
   | 'vote'
   | 'eval:trigger'
   | 'eval:persist'
+  | 'panel:trigger'
   | 'ai:draft'
   | 'ai:copilot'
   | 'api_key:create'

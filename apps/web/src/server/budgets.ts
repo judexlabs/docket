@@ -33,9 +33,20 @@ export async function tryConsumeDailyBudget(
   resource: BudgetResource,
   maxDaily: number,
   dateUtc = getUtcDateKey(),
+  amount = 1,
 ) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new RangeError('amount must be a positive safe integer.');
+  }
+
   if (!Number.isSafeInteger(maxDaily) || maxDaily <= 0) {
     return { allowed: false, used: 0, limit: 0 } satisfies DailyBudgetResult;
+  }
+
+  if (amount > maxDaily) {
+    const used = await getDailyBudgetUsed(db, resource, dateUtc);
+
+    return { allowed: false, used, limit: maxDaily } satisfies DailyBudgetResult;
   }
 
   const now = Date.now();
@@ -45,16 +56,16 @@ export async function tryConsumeDailyBudget(
     .values({
       dateUtc,
       resource,
-      usedCount: 1,
+      usedCount: amount,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: [dailyBudgets.dateUtc, dailyBudgets.resource],
       set: {
-        usedCount: sql`${dailyBudgets.usedCount} + 1`,
+        usedCount: sql`${dailyBudgets.usedCount} + ${amount}`,
         updatedAt: now,
       },
-      setWhere: sql`${dailyBudgets.usedCount} < ${maxDaily}`,
+      setWhere: sql`${dailyBudgets.usedCount} + ${amount} <= ${maxDaily}`,
     })
     .returning({ usedCount: dailyBudgets.usedCount });
 

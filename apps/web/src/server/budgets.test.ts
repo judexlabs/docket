@@ -92,4 +92,73 @@ describe('tryConsumeDailyBudget', () => {
     expect(getUtcDateKey(new Date('2026-12-21T23:59:59.000Z'))).toBe('2026-12-21');
     expect(getUtcDateKey(new Date('2026-12-22T00:00:00.000Z'))).toBe('2026-12-22');
   });
+
+  it('reserves multi-unit amounts atomically without partial increment when insufficient budget remains', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const dateUtc = '2026-12-24';
+
+    expect(await tryConsumeDailyBudget(db, 'ai_eval', 7, dateUtc, 4)).toEqual({
+      allowed: true,
+      used: 4,
+      limit: 7,
+    });
+
+    expect(await tryConsumeDailyBudget(db, 'ai_eval', 7, dateUtc, 4)).toEqual({
+      allowed: false,
+      used: 4,
+      limit: 7,
+    });
+
+    expect(await tryConsumeDailyBudget(db, 'ai_eval', 7, dateUtc, 3)).toEqual({
+      allowed: true,
+      used: 7,
+      limit: 7,
+    });
+  });
+
+  it('rejects initial multi-unit reservation exceeding maxDaily without creating a row', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const dateUtc = '2026-12-24';
+
+    expect(await tryConsumeDailyBudget(db, 'ai_eval', 3, dateUtc, 4)).toEqual({
+      allowed: false,
+      used: 0,
+      limit: 3,
+    });
+
+    expect(await tryConsumeDailyBudget(db, 'ai_eval', 3, dateUtc, 3)).toEqual({
+      allowed: true,
+      used: 3,
+      limit: 3,
+    });
+  });
+
+  it('enforces multi-unit ceiling under concurrent bursts and rejects invalid amounts', async () => {
+    const { d1 } = createTestD1();
+
+    const db = createDb(d1);
+
+    const dateUtc = '2026-12-24';
+
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => tryConsumeDailyBudget(db, 'ai_eval', 10, dateUtc, 4)),
+    );
+
+    expect(results.filter((result) => result.allowed)).toHaveLength(2);
+    expect(results.filter((result) => !result.allowed)).toHaveLength(4);
+
+    await expect(tryConsumeDailyBudget(db, 'ai_eval', 10, dateUtc, 0)).rejects.toThrow(RangeError);
+
+    await expect(tryConsumeDailyBudget(db, 'ai_eval', 10, dateUtc, -2)).rejects.toThrow(RangeError);
+
+    await expect(tryConsumeDailyBudget(db, 'ai_eval', 10, dateUtc, 1.5)).rejects.toThrow(
+      RangeError,
+    );
+  });
 });

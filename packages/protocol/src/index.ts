@@ -10,6 +10,10 @@ export {
   resolveNextStateAfterPrecedent,
 } from './lifecycle.ts';
 
+export { PanelSynthesisSchema, synthesizePanelRun } from './panel-synthesis.ts';
+
+export type { PanelSynthesis } from './panel-synthesis.ts';
+
 export { sanitizeTiptapDoc, stripInvisibleAndComments } from './sanitize.ts';
 
 export {
