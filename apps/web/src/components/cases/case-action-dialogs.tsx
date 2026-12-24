@@ -46,9 +46,15 @@ interface DismissCaseDialogProps {
 export function DismissCaseDialog({ open, onOpenChange, busy, onConfirm }: DismissCaseDialogProps) {
   const [reason, setReason] = useState('');
 
+  const [submitting, setSubmitting] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!open) {
       setReason('');
+
+      setError(null);
     }
   }, [open]);
 
@@ -57,8 +63,20 @@ export function DismissCaseDialog({ open, onOpenChange, busy, onConfirm }: Dismi
 
     const trimmed = reason.trim();
 
-    await onConfirm(trimmed.length > 0 ? trimmed : undefined);
+    setSubmitting(true);
+
+    setError(null);
+
+    try {
+      await onConfirm(trimmed.length > 0 ? trimmed : undefined);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to dismiss case.'));
+    } finally {
+      setSubmitting(false);
+    }
   }
+
+  const isBusy = busy || submitting;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -77,6 +95,14 @@ export function DismissCaseDialog({ open, onOpenChange, busy, onConfirm }: Dismi
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-md border border-accent/35 bg-accent/10 px-3 py-2 text-xs text-accent-ink"
+            >
+              {error}
+            </p>
+          ) : null}
           <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
             <span>Dismiss reason (optional)</span>
             <Textarea
@@ -91,8 +117,8 @@ export function DismissCaseDialog({ open, onOpenChange, busy, onConfirm }: Dismi
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy}>
-              {busy ? 'Dismissing...' : 'Confirm Dismiss'}
+            <Button type="submit" variant="destructive" disabled={isBusy}>
+              {isBusy ? 'Dismissing...' : 'Confirm Dismiss'}
             </Button>
           </div>
         </form>
@@ -355,9 +381,15 @@ interface HideCaseDialogProps {
 export function HideCaseDialog({ open, onOpenChange, busy, onConfirm }: HideCaseDialogProps) {
   const [reason, setReason] = useState('');
 
+  const [submitting, setSubmitting] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!open) {
       setReason('');
+
+      setError(null);
     }
   }, [open]);
 
@@ -370,8 +402,20 @@ export function HideCaseDialog({ open, onOpenChange, busy, onConfirm }: HideCase
       return;
     }
 
-    await onConfirm(trimmed);
+    setSubmitting(true);
+
+    setError(null);
+
+    try {
+      await onConfirm(trimmed);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to hide case.'));
+    } finally {
+      setSubmitting(false);
+    }
   }
+
+  const isBusy = busy || submitting;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -390,6 +434,14 @@ export function HideCaseDialog({ open, onOpenChange, busy, onConfirm }: HideCase
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-md border border-accent/35 bg-accent/10 px-3 py-2 text-xs text-accent-ink"
+            >
+              {error}
+            </p>
+          ) : null}
           <label className="flex flex-col gap-1.5 text-xs font-medium text-ink">
             <span>Moderation reason (required)</span>
             <Textarea
@@ -406,8 +458,8 @@ export function HideCaseDialog({ open, onOpenChange, busy, onConfirm }: HideCase
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
-              {busy ? 'Hiding...' : 'Confirm Hide'}
+            <Button type="submit" variant="destructive" disabled={isBusy || !reason.trim()}>
+              {isBusy ? 'Hiding...' : 'Confirm Hide'}
             </Button>
           </div>
         </form>

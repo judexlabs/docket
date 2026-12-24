@@ -140,8 +140,6 @@ function CaseDossierPage() {
   async function handleDismiss(reason?: string) {
     setActionBusy(true);
 
-    setError(null);
-
     try {
       const rpc = createDocketRpcClient();
 
@@ -149,9 +147,11 @@ function CaseDossierPage() {
 
       setDismissOpen(false);
 
-      await refreshDossier();
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to dismiss case.'));
+      try {
+        await refreshDossier();
+      } catch (err) {
+        setError(extractErrorMessage(err, 'Case dismissed, but failed to refresh dossier.'));
+      }
     } finally {
       setActionBusy(false);
     }
@@ -160,8 +160,6 @@ function CaseDossierPage() {
   async function handleHideCase(reason: string) {
     setActionBusy(true);
 
-    setError(null);
-
     try {
       const rpc = createDocketRpcClient();
 
@@ -169,9 +167,11 @@ function CaseDossierPage() {
 
       setHideOpen(false);
 
-      await refreshDossier();
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to hide case.'));
+      try {
+        await refreshDossier();
+      } catch (err) {
+        setError(extractErrorMessage(err, 'Case hidden, but failed to refresh dossier.'));
+      }
     } finally {
       setActionBusy(false);
     }
