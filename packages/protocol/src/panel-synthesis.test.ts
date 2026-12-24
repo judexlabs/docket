@@ -314,4 +314,70 @@ describe('synthesizePanelRun', () => {
       status: 'OPEN',
     });
   });
+
+  it('blocks VIABLE when a CRITICAL kill criterion is CONFIRMED_FATAL alongside OPEN or alone', () => {
+    const maskedByConfirmedFatal = synthesizePanelRun({
+      seats: [
+        makeSeat({
+          panelRole: 'INTAKE_TRIAGE',
+          verdict: 'VIABLE',
+          composite: 74,
+          killCriteria: [
+            {
+              code: 'NO_BUYER',
+              severity: 'CRITICAL',
+              statement: 'No identified budget owner.',
+              status: 'OPEN',
+            },
+          ],
+        }),
+        makeSeat({
+          panelRole: 'DISTRIBUTION_RED_TEAM',
+          verdict: 'VIABLE',
+          composite: 71,
+          killCriteria: [
+            {
+              code: 'no_buyer',
+              severity: 'CRITICAL',
+              statement: 'Confirmed absence of budget owner.',
+              status: 'CONFIRMED_FATAL',
+            },
+          ],
+        }),
+        makeSeat({ panelRole: 'MONETIZATION_RED_TEAM', verdict: 'VIABLE', composite: 69 }),
+        makeSeat({ panelRole: 'MOAT_RED_TEAM', verdict: 'NEEDS_EVIDENCE', composite: 62 }),
+      ],
+      verifiedExhibitCount: 2,
+      openCriticalEvidenceChallenges: 0,
+    });
+
+    expect(maskedByConfirmedFatal.consensusVerdict).toBe('NEEDS_EVIDENCE');
+    expect(maskedByConfirmedFatal.nextLifecycleState('EXAMINING')).toBe('CHALLENGED');
+
+    const loneConfirmedFatal = synthesizePanelRun({
+      seats: [
+        makeSeat({
+          panelRole: 'INTAKE_TRIAGE',
+          verdict: 'VIABLE',
+          composite: 74,
+          killCriteria: [
+            {
+              code: 'LEGAL_BLOCK',
+              severity: 'CRITICAL',
+              statement: 'Confirmed regulatory ban.',
+              status: 'CONFIRMED_FATAL',
+            },
+          ],
+        }),
+        makeSeat({ panelRole: 'DISTRIBUTION_RED_TEAM', verdict: 'VIABLE', composite: 71 }),
+        makeSeat({ panelRole: 'MONETIZATION_RED_TEAM', verdict: 'VIABLE', composite: 69 }),
+        makeSeat({ panelRole: 'MOAT_RED_TEAM', verdict: 'NEEDS_EVIDENCE', composite: 62 }),
+      ],
+      verifiedExhibitCount: 2,
+      openCriticalEvidenceChallenges: 0,
+    });
+
+    expect(loneConfirmedFatal.consensusVerdict).toBe('NEEDS_EVIDENCE');
+    expect(loneConfirmedFatal.nextLifecycleState('EXAMINING')).toBe('CHALLENGED');
+  });
 });

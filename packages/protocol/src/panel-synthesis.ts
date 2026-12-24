@@ -177,7 +177,9 @@ function deduplicateKillCriteria(seats: ReadonlyArray<EvaluationOutput>) {
     .map((criterion) => criterion.code);
 
   const openCriticalKillCount = sorted.filter(
-    (criterion) => criterion.severity === 'CRITICAL' && criterion.status === 'OPEN',
+    (criterion) =>
+      criterion.severity === 'CRITICAL' &&
+      (criterion.status === 'OPEN' || criterion.status === 'CONFIRMED_FATAL'),
   ).length;
 
   return {
