@@ -6,6 +6,8 @@ import { getUtcDateKey } from '../budgets.ts';
 import type { DocketEnv } from '../env.ts';
 import { createTestD1 } from '../test-sqlite-d1.ts';
 import { runStructuredEvaluation } from './evaluate.ts';
+import { createAiLanguageModel, resolveAiProviderConfig } from './provider.ts';
+import { buildPanelRoleInstructions, resolveAiTier } from './rubrics.ts';
 
 type CapturedCall = Parameters<MockLanguageModelV4['doGenerate']>[0];
 
@@ -451,5 +453,255 @@ describe('AI quota ordering, shared copilot cap, and secret redaction', () => {
       .get(getUtcDateKey(), 'ai_eval') as { used_count: number };
 
     expect(budgetRow.used_count).toBe(2);
+  });
+});
+
+describe('multi-provider dual-tier routing, safe BYOK, and red-team rubrics', () => {
+  it('routes fast and panel tiers cleanly with M1 fallbacks', () => {
+    const { d1 } = createTestD1();
+
+    expect(resolveAiTier('draft', 'MOAT_RED_TEAM')).toBe('fast');
+    expect(resolveAiTier('copilot', 'DISTRIBUTION_RED_TEAM')).toBe('fast');
+    expect(resolveAiTier('evaluate', 'INTAKE_TRIAGE')).toBe('fast');
+    expect(resolveAiTier('evaluate', 'DISTRIBUTION_RED_TEAM')).toBe('panel');
+    expect(resolveAiTier('evaluate', 'MONETIZATION_RED_TEAM')).toBe('panel');
+    expect(resolveAiTier('evaluate', 'MOAT_RED_TEAM')).toBe('panel');
+
+    const dualEnv = createBaseEnv(d1, {
+      AI_PROVIDER: 'openai-compatible',
+      AI_MODEL: 'base-fallback-model',
+      AI_API_KEY: 'sk-base-key',
+      AI_BASE_URL: 'https://gateway.example.com/v1',
+      AI_FAST_PROVIDER: 'anthropic',
+      AI_FAST_API_KEY: 'sk-fast-anthropic',
+      AI_MODEL_FAST: 'fast-model-id',
+      AI_PANEL_PROVIDER: 'google',
+      AI_PANEL_API_KEY: 'sk-panel-google',
+      AI_MODEL_PANEL: 'panel-model-id',
+      AI_PANEL_BASE_URL: 'https://panel-gw.example.com/v1',
+    });
+
+    const fastConfig = resolveAiProviderConfig(dualEnv, null, 'fast');
+
+    expect(fastConfig).toEqual({
+      enabled: true,
+      provider: 'anthropic',
+      modelId: 'fast-model-id',
+      apiKey: 'sk-fast-anthropic',
+      baseURL: undefined,
+      apiKeySource: 'platform',
+    });
+
+    const panelConfig = resolveAiProviderConfig(dualEnv, null, 'panel');
+
+    expect(panelConfig).toEqual({
+      enabled: true,
+      provider: 'google',
+      modelId: 'panel-model-id',
+      apiKey: 'sk-panel-google',
+      baseURL: 'https://panel-gw.example.com/v1',
+      apiKeySource: 'platform',
+    });
+
+    const m1Env = createBaseEnv(d1, {
+      AI_PROVIDER: 'openai',
+      AI_MODEL: 'gpt-4o-mini',
+      AI_API_KEY: 'sk-m1-key',
+      AI_BASE_URL: 'https://m1-gw.example.com/v1',
+    });
+
+    expect(resolveAiProviderConfig(m1Env, null, 'fast')).toEqual({
+      enabled: true,
+      provider: 'openai',
+      modelId: 'gpt-4o-mini',
+      apiKey: 'sk-m1-key',
+      baseURL: 'https://m1-gw.example.com/v1',
+      apiKeySource: 'platform',
+    });
+
+    expect(resolveAiProviderConfig(m1Env, null, 'panel')).toEqual({
+      enabled: true,
+      provider: 'openai',
+      modelId: 'gpt-4o-mini',
+      apiKey: 'sk-m1-key',
+      baseURL: 'https://m1-gw.example.com/v1',
+      apiKeySource: 'platform',
+    });
+
+    const modelOverrideEnv = createBaseEnv(d1, {
+      AI_PROVIDER: 'openai',
+      AI_MODEL: 'gpt-4o-mini',
+      AI_API_KEY: 'sk-m1-key',
+      AI_MODEL_FAST: 'fast-override-model',
+      AI_MODEL_PANEL: 'panel-override-model',
+    });
+
+    expect(resolveAiProviderConfig(modelOverrideEnv, null, 'fast')).toMatchObject({
+      enabled: true,
+      provider: 'openai',
+      modelId: 'fast-override-model',
+      apiKey: 'sk-m1-key',
+    });
+
+    expect(resolveAiProviderConfig(modelOverrideEnv, null, 'panel')).toMatchObject({
+      enabled: true,
+      provider: 'openai',
+      modelId: 'panel-override-model',
+      apiKey: 'sk-m1-key',
+    });
+  });
+
+  it('instantiates native openai, anthropic, google, and openai-compatible providers', () => {
+    const { d1 } = createTestD1();
+
+    const cases = [
+      {
+        env: createBaseEnv(d1, { AI_PROVIDER: 'openai', AI_API_KEY: 'sk-openai-test' }),
+        expectedProvider: 'openai',
+      },
+      {
+        env: createBaseEnv(d1, { AI_PROVIDER: 'anthropic', AI_API_KEY: 'sk-ant-test' }),
+        expectedProvider: 'anthropic',
+      },
+      {
+        env: createBaseEnv(d1, { AI_PROVIDER: 'google', AI_API_KEY: 'sk-google-test' }),
+        expectedProvider: 'google',
+      },
+      {
+        env: createBaseEnv(d1, {
+          AI_PROVIDER: 'openai-compatible',
+          AI_API_KEY: 'sk-compat-test',
+          AI_BASE_URL: 'https://gateway.example.com/v1',
+        }),
+        expectedProvider: 'openai-compatible',
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      const resolved = createAiLanguageModel(testCase.env);
+
+      expect(resolved).not.toBeNull();
+      expect(resolved?.provider).toBe(testCase.expectedProvider);
+      expect(resolved?.apiKeySource).toBe('platform');
+      expect(resolved?.modelId.length).toBeGreaterThanOrEqual(2);
+      expect(resolved?.model).toBeTruthy();
+    }
+  });
+
+  it('enforces safe BYOK provider whitelist, model regex, and hardcoded openrouter baseURL', () => {
+    const { d1 } = createTestD1();
+
+    const envWithPlatformBase = createBaseEnv(d1, {
+      AI_PROVIDER: 'openai-compatible',
+      AI_API_KEY: 'sk-platform-key',
+      AI_BASE_URL: 'https://platform-gateway.example.com/v1',
+    });
+
+    expect(resolveAiProviderConfig(envWithPlatformBase, 'sk-string-byok')).toMatchObject({
+      enabled: true,
+      provider: 'openai',
+      apiKey: 'sk-string-byok',
+      baseURL: undefined,
+      apiKeySource: 'byok',
+    });
+
+    for (const provider of ['openai', 'anthropic', 'google'] as const) {
+      const config = resolveAiProviderConfig(envWithPlatformBase, {
+        apiKey: `sk-${provider}-byok`,
+        provider,
+        model: 'valid_model.v1:beta',
+      });
+
+      expect(config).toEqual({
+        enabled: true,
+        provider,
+        modelId: 'valid_model.v1:beta',
+        apiKey: `sk-${provider}-byok`,
+        baseURL: undefined,
+        apiKeySource: 'byok',
+      });
+
+      expect(
+        createAiLanguageModel(envWithPlatformBase, {
+          apiKey: `sk-${provider}-byok`,
+          provider,
+          model: 'valid_model.v1:beta',
+        }),
+      ).not.toBeNull();
+    }
+
+    const forgedByok = {
+      apiKey: 'sk-or-user-byok',
+      provider: 'openrouter',
+      model: 'anthropic/claude-sonnet-4.5',
+      baseURL: 'https://evil.example.com/steal-key',
+    };
+
+    const openrouterConfig = resolveAiProviderConfig(envWithPlatformBase, forgedByok);
+
+    expect(openrouterConfig).toEqual({
+      enabled: true,
+      provider: 'openrouter',
+      modelId: 'anthropic/claude-sonnet-4.5',
+      apiKey: 'sk-or-user-byok',
+      baseURL: 'https://openrouter.ai/api/v1',
+      apiKeySource: 'byok',
+    });
+
+    expect(createAiLanguageModel(envWithPlatformBase, forgedByok)?.provider).toBe('openrouter');
+
+    for (const invalidProvider of ['azure', 'openai-compatible', 'https://evil.example.com']) {
+      expect(
+        resolveAiProviderConfig(envWithPlatformBase, {
+          apiKey: 'sk-user-byok',
+          provider: invalidProvider,
+        }),
+      ).toEqual({
+        enabled: false,
+        reason: 'INVALID_CONFIG',
+        apiKeySource: 'none',
+      });
+    }
+
+    for (const invalidModel of ['x', 'bad model name', 'foo?bar=1', 'a'.repeat(101), 'm\ninject']) {
+      expect(
+        resolveAiProviderConfig(envWithPlatformBase, {
+          apiKey: 'sk-user-byok',
+          provider: 'openai',
+          model: invalidModel,
+        }),
+      ).toEqual({
+        enabled: false,
+        reason: 'INVALID_CONFIG',
+        apiKeySource: 'none',
+      });
+    }
+  });
+
+  it('builds distinct adversarial checklists and scoring anchors for all 4 panel roles', () => {
+    const roles = [
+      'INTAKE_TRIAGE',
+      'DISTRIBUTION_RED_TEAM',
+      'MONETIZATION_RED_TEAM',
+      'MOAT_RED_TEAM',
+    ] as const;
+
+    const instructions = roles.map((role) => buildPanelRoleInstructions(role));
+
+    expect(new Set(instructions).size).toBe(4);
+    expect(instructions[0]).toMatch(/falsif/i);
+    expect(instructions[0]).toMatch(/frequency|recurring/i);
+    expect(instructions[1]).toMatch(/channel|distribution|wedge/i);
+    expect(instructions[1]).toMatch(/gatekeeper/i);
+    expect(instructions[2]).toMatch(/buyer|willingness to pay|budget/i);
+    expect(instructions[2]).toMatch(/free|substitute|alternative/i);
+    expect(instructions[3]).toMatch(/incumbent|absorb|clone/i);
+    expect(instructions[3]).toMatch(/switching cost/i);
+
+    for (const text of instructions) {
+      expect(text).toMatch(/0.?39|0–39|0-39/);
+      expect(text).toMatch(/40.?69|40–69|40-69/);
+      expect(text).toMatch(/70.?100|70–100|70-100/);
+    }
   });
 });

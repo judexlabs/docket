@@ -38,6 +38,14 @@ export interface DocketEnv {
   AI_MODEL?: string;
   AI_API_KEY?: string;
   AI_BASE_URL?: string;
+  AI_MODEL_FAST?: string;
+  AI_MODEL_PANEL?: string;
+  AI_FAST_PROVIDER?: string;
+  AI_FAST_API_KEY?: string;
+  AI_FAST_BASE_URL?: string;
+  AI_PANEL_PROVIDER?: string;
+  AI_PANEL_API_KEY?: string;
+  AI_PANEL_BASE_URL?: string;
 }
 
 export interface PublicAuthConfig {

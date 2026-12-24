@@ -1,10 +1,26 @@
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogle } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 import { type DocketEnv, isFlagEnabled } from '../env.ts';
+import type { AiTier, ByokOptions, ByokProvider } from './rubrics.ts';
 
-const DEFAULT_AI_MODEL = 'gpt-4o-mini';
+const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
-export type AiProviderName = 'openai' | 'openai-compatible';
+const SAFE_BYOK_MODEL_RE = /^[a-zA-Z0-9._:/-]{2,100}$/;
+
+const PLATFORM_PROVIDERS = new Set<PlatformProviderName>([
+  'openai',
+  'anthropic',
+  'google',
+  'openai-compatible',
+]);
+
+const BYOK_PROVIDERS = new Set<ByokProvider>(['openai', 'anthropic', 'google', 'openrouter']);
+
+type PlatformProviderName = 'openai' | 'anthropic' | 'google' | 'openai-compatible';
+
+export type AiProviderName = PlatformProviderName | 'openrouter';
 
 export interface ResolvedAiModel {
   model: LanguageModel;
@@ -38,6 +54,20 @@ function nonEmpty(value: string | null | undefined) {
   const trimmed = value.trim();
 
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function getDefaultModel(provider: AiProviderName, tier?: AiTier) {
+  switch (provider) {
+    case 'anthropic':
+      return tier === 'panel' ? 'claude-sonnet-5-5' : 'claude-haiku-5-5';
+    case 'google':
+      return tier === 'panel' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+    case 'openrouter':
+      return 'openai/gpt-4o-mini';
+    case 'openai':
+    case 'openai-compatible':
+      return 'gpt-4o-mini';
+  }
 }
 
 export function normalizeByokKey(raw: string | null | undefined) {
@@ -93,7 +123,50 @@ function parseOptionalBaseUrl(raw: string | undefined) {
   }
 }
 
-export function resolveAiProviderConfig(env: DocketEnv, byokApiKey?: string | null) {
+function invalidConfig() {
+  return {
+    enabled: false,
+    reason: 'INVALID_CONFIG',
+    apiKeySource: 'none',
+  } satisfies ProviderConfigDisabled;
+}
+
+function resolveByokConfig(apiKey: string, byokOptions: ByokOptions, tier?: AiTier) {
+  const rawProvider = nonEmpty(byokOptions.provider)?.toLowerCase();
+
+  let provider: ByokProvider = 'openai';
+
+  if (rawProvider !== undefined) {
+    if (!BYOK_PROVIDERS.has(rawProvider as ByokProvider)) {
+      return invalidConfig() satisfies ProviderConfigResult;
+    }
+
+    provider = rawProvider as ByokProvider;
+  }
+
+  const rawModel = nonEmpty(byokOptions.model);
+
+  if (rawModel !== null && !SAFE_BYOK_MODEL_RE.test(rawModel)) {
+    return invalidConfig() satisfies ProviderConfigResult;
+  }
+
+  const modelId = rawModel ?? getDefaultModel(provider, tier);
+
+  return {
+    enabled: true,
+    provider,
+    modelId,
+    apiKey,
+    baseURL: provider === 'openrouter' ? OPENROUTER_BASE_URL : undefined,
+    apiKeySource: 'byok',
+  } satisfies ProviderConfigResult;
+}
+
+export function resolveAiProviderConfig(
+  env: DocketEnv,
+  byok?: ByokOptions | string | null,
+  tier?: AiTier,
+) {
   if (!isFlagEnabled(env.ENABLE_AI_EVALUATIONS, true)) {
     return {
       enabled: false,
@@ -102,11 +175,28 @@ export function resolveAiProviderConfig(env: DocketEnv, byokApiKey?: string | nu
     } satisfies ProviderConfigResult;
   }
 
-  const normalizedByok = normalizeByokKey(byokApiKey);
+  const byokOptions: ByokOptions =
+    typeof byok === 'string' || byok === null || byok === undefined ? { apiKey: byok } : byok;
 
-  const platformKey = nonEmpty(env.AI_API_KEY);
+  const normalizedByok = normalizeByokKey(byokOptions.apiKey);
 
-  const apiKey = normalizedByok ?? platformKey;
+  if (normalizedByok) {
+    return resolveByokConfig(normalizedByok, byokOptions, tier);
+  }
+
+  const tierApiKey =
+    tier === 'fast' ? env.AI_FAST_API_KEY : tier === 'panel' ? env.AI_PANEL_API_KEY : undefined;
+
+  const tierProvider =
+    tier === 'fast' ? env.AI_FAST_PROVIDER : tier === 'panel' ? env.AI_PANEL_PROVIDER : undefined;
+
+  const tierBaseUrl =
+    tier === 'fast' ? env.AI_FAST_BASE_URL : tier === 'panel' ? env.AI_PANEL_BASE_URL : undefined;
+
+  const tierModel =
+    tier === 'fast' ? env.AI_MODEL_FAST : tier === 'panel' ? env.AI_MODEL_PANEL : undefined;
+
+  const apiKey = nonEmpty(tierApiKey) ?? nonEmpty(env.AI_API_KEY);
 
   if (!apiKey) {
     return {
@@ -116,35 +206,37 @@ export function resolveAiProviderConfig(env: DocketEnv, byokApiKey?: string | nu
     } satisfies ProviderConfigResult;
   }
 
-  const apiKeySource = normalizedByok ? 'byok' : 'platform';
+  const baseRawProvider = nonEmpty(env.AI_PROVIDER)?.toLowerCase() ?? null;
 
-  const baseUrlResult = parseOptionalBaseUrl(env.AI_BASE_URL);
+  const normalizedTierProvider = nonEmpty(tierProvider)?.toLowerCase() ?? null;
+
+  const implicitBaseProvider =
+    baseRawProvider ?? (nonEmpty(env.AI_BASE_URL) ? 'openai-compatible' : 'openai');
+
+  const tierOverridesProvider =
+    normalizedTierProvider !== null && normalizedTierProvider !== implicitBaseProvider;
+
+  const rawBaseUrl = nonEmpty(tierBaseUrl) ?? (tierOverridesProvider ? undefined : env.AI_BASE_URL);
+
+  const baseUrlResult = parseOptionalBaseUrl(rawBaseUrl);
 
   if (!baseUrlResult.ok) {
-    return {
-      enabled: false,
-      reason: 'INVALID_CONFIG',
-      apiKeySource: 'none',
-    } satisfies ProviderConfigResult;
+    return invalidConfig() satisfies ProviderConfigResult;
   }
 
-  const rawProvider = nonEmpty(env.AI_PROVIDER)?.toLowerCase();
+  const rawProvider = normalizedTierProvider ?? baseRawProvider;
 
-  let provider: AiProviderName;
+  let provider: PlatformProviderName;
 
   if (!rawProvider) {
     provider = baseUrlResult.value ? 'openai-compatible' : 'openai';
-  } else if (rawProvider === 'openai' || rawProvider === 'openai-compatible') {
-    provider = rawProvider;
+  } else if (PLATFORM_PROVIDERS.has(rawProvider as PlatformProviderName)) {
+    provider = rawProvider as PlatformProviderName;
   } else {
-    return {
-      enabled: false,
-      reason: 'INVALID_CONFIG',
-      apiKeySource: 'none',
-    } satisfies ProviderConfigResult;
+    return invalidConfig() satisfies ProviderConfigResult;
   }
 
-  const modelId = nonEmpty(env.AI_MODEL) ?? DEFAULT_AI_MODEL;
+  const modelId = nonEmpty(tierModel) ?? nonEmpty(env.AI_MODEL) ?? getDefaultModel(provider, tier);
 
   return {
     enabled: true,
@@ -152,27 +244,48 @@ export function resolveAiProviderConfig(env: DocketEnv, byokApiKey?: string | nu
     modelId,
     apiKey,
     baseURL: baseUrlResult.value,
-    apiKeySource,
+    apiKeySource: 'platform',
   } satisfies ProviderConfigResult;
 }
 
-export function createAiLanguageModel(env: DocketEnv, byokApiKey?: string | null) {
-  const config = resolveAiProviderConfig(env, byokApiKey);
+function buildLanguageModel(config: ProviderConfigEnabled) {
+  switch (config.provider) {
+    case 'anthropic':
+      return createAnthropic({
+        apiKey: config.apiKey,
+        baseURL: config.baseURL,
+        name: config.provider,
+      }).chat(config.modelId) as LanguageModel;
+    case 'google':
+      return createGoogle({
+        apiKey: config.apiKey,
+        baseURL: config.baseURL,
+        name: config.provider,
+      }).chat(config.modelId) as LanguageModel;
+    case 'openai':
+    case 'openai-compatible':
+    case 'openrouter':
+      return createOpenAI({
+        apiKey: config.apiKey,
+        baseURL: config.baseURL,
+        name: config.provider,
+      }).chat(config.modelId) as LanguageModel;
+  }
+}
+
+export function createAiLanguageModel(
+  env: DocketEnv,
+  byok?: ByokOptions | string | null,
+  tier?: AiTier,
+) {
+  const config = resolveAiProviderConfig(env, byok, tier);
 
   if (!config.enabled) {
     return null;
   }
 
-  const client = createOpenAI({
-    apiKey: config.apiKey,
-    baseURL: config.baseURL,
-    name: config.provider,
-  });
-
-  const model = client.chat(config.modelId) as LanguageModel;
-
   return {
-    model,
+    model: buildLanguageModel(config),
     provider: config.provider,
     modelId: config.modelId,
     apiKeySource: config.apiKeySource,
