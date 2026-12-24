@@ -236,6 +236,9 @@ importers:
       '@orpc/server':
         specifier: ^1.17.4
         version: 1.17.4(ws@8.23.4)
+      '@resvg/resvg-wasm':
+        specifier: ^2.6.2
+        version: 2.6.2
       '@tanstack/react-router':
         specifier: ^1.171.0
         version: 1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2551,6 +2554,10 @@ packages:
         optional: true
       react-dom:
         optional: true
+
+  '@resvg/resvg-wasm@2.6.2':
+    resolution: {integrity: sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw==}
+    engines: {node: '>= 10'}
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     resolution: {integrity: sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ==}
@@ -7069,6 +7076,8 @@ snapshots:
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+
+  '@resvg/resvg-wasm@2.6.2': {}
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     optional: true

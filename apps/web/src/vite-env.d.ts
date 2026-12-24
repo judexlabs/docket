@@ -3,3 +3,9 @@ declare module '*.css?url' {
 
   export default src;
 }
+
+declare module '*.wasm' {
+  const mod: WebAssembly.Module;
+
+  export default mod;
+}

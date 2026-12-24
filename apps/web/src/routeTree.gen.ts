@@ -10,8 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as FeedDotxmlRouteImport } from './routes/feed[.]xml'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as ModRouteImport } from './routes/mod'
+import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as SubmitRouteImport } from './routes/submit'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as CasesSlugRouteImport } from './routes/cases/$slug'
@@ -20,6 +24,7 @@ import { Route as UHandleRouteImport } from './routes/u/$handle'
 import { Route as ApiAiEvaluateRouteImport } from './routes/api/ai/evaluate'
 import { Route as ApiAiPanelRouteImport } from './routes/api/ai/panel'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiOgSplatRouteImport } from './routes/api/og/$'
 import { Route as ApiRpcSplatRouteImport } from './routes/api/rpc/$'
 import { Route as CasesSlugExportDotjsonRouteImport } from './routes/cases_/$slug/export[.]json'
 import { Route as CasesSlugExportDotmdRouteImport } from './routes/cases_/$slug/export[.]md'
@@ -29,14 +34,34 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FeedDotxmlRoute = FeedDotxmlRouteImport.update({
+  id: '/feed.xml',
+  path: '/feed.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ModRoute = ModRouteImport.update({
   id: '/mod',
   path: '/mod',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
+  id: '/robots.txt',
+  path: '/robots.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SubmitRoute = SubmitRouteImport.update({
@@ -79,6 +104,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOgSplatRoute = ApiOgSplatRouteImport.update({
+  id: '/api/og/$',
+  path: '/api/og/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiRpcSplatRoute = ApiRpcSplatRouteImport.update({
   id: '/api/rpc/$',
   path: '/api/rpc/$',
@@ -97,8 +127,12 @@ const CasesSlugExportDotmdRoute = CasesSlugExportDotmdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/feed.xml': typeof FeedDotxmlRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/mod': typeof ModRoute
+  '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/submit': typeof SubmitRoute
   '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
@@ -107,14 +141,19 @@ export interface FileRoutesByFullPath {
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/og/$': typeof ApiOgSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
   '/cases/$slug/export.json': typeof CasesSlugExportDotjsonRoute
   '/cases/$slug/export.md': typeof CasesSlugExportDotmdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/feed.xml': typeof FeedDotxmlRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/mod': typeof ModRoute
+  '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/submit': typeof SubmitRoute
   '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
@@ -123,6 +162,7 @@ export interface FileRoutesByTo {
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/og/$': typeof ApiOgSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
   '/cases/$slug/export.json': typeof CasesSlugExportDotjsonRoute
   '/cases/$slug/export.md': typeof CasesSlugExportDotmdRoute
@@ -130,8 +170,12 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/feed.xml': typeof FeedDotxmlRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/mod': typeof ModRoute
+  '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/submit': typeof SubmitRoute
   '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
@@ -140,6 +184,7 @@ export interface FileRoutesById {
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/og/$': typeof ApiOgSplatRoute
   '/api/rpc/$': typeof ApiRpcSplatRoute
   '/cases_/$slug/export.json': typeof CasesSlugExportDotjsonRoute
   '/cases_/$slug/export.md': typeof CasesSlugExportDotmdRoute
@@ -148,8 +193,12 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/feed.xml'
+    | '/llms.txt'
     | '/mod'
+    | '/robots.txt'
     | '/sign-in'
+    | '/sitemap.xml'
     | '/submit'
     | '/api/mcp'
     | '/cases/$slug'
@@ -158,14 +207,19 @@ export interface FileRouteTypes {
     | '/api/ai/evaluate'
     | '/api/ai/panel'
     | '/api/auth/$'
+    | '/api/og/$'
     | '/api/rpc/$'
     | '/cases/$slug/export.json'
     | '/cases/$slug/export.md'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/feed.xml'
+    | '/llms.txt'
     | '/mod'
+    | '/robots.txt'
     | '/sign-in'
+    | '/sitemap.xml'
     | '/submit'
     | '/api/mcp'
     | '/cases/$slug'
@@ -174,14 +228,19 @@ export interface FileRouteTypes {
     | '/api/ai/evaluate'
     | '/api/ai/panel'
     | '/api/auth/$'
+    | '/api/og/$'
     | '/api/rpc/$'
     | '/cases/$slug/export.json'
     | '/cases/$slug/export.md'
   id:
     | '__root__'
     | '/'
+    | '/feed.xml'
+    | '/llms.txt'
     | '/mod'
+    | '/robots.txt'
     | '/sign-in'
+    | '/sitemap.xml'
     | '/submit'
     | '/api/mcp'
     | '/cases/$slug'
@@ -190,6 +249,7 @@ export interface FileRouteTypes {
     | '/api/ai/evaluate'
     | '/api/ai/panel'
     | '/api/auth/$'
+    | '/api/og/$'
     | '/api/rpc/$'
     | '/cases_/$slug/export.json'
     | '/cases_/$slug/export.md'
@@ -197,8 +257,12 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  FeedDotxmlRoute: typeof FeedDotxmlRoute
+  LlmsDottxtRoute: typeof LlmsDottxtRoute
   ModRoute: typeof ModRoute
+  RobotsDottxtRoute: typeof RobotsDottxtRoute
   SignInRoute: typeof SignInRoute
+  SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SubmitRoute: typeof SubmitRoute
   ApiMcpRoute: typeof ApiMcpRoute
   CasesSlugRoute: typeof CasesSlugRoute
@@ -207,6 +271,7 @@ export interface RootRouteChildren {
   ApiAiEvaluateRoute: typeof ApiAiEvaluateRoute
   ApiAiPanelRoute: typeof ApiAiPanelRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiOgSplatRoute: typeof ApiOgSplatRoute
   ApiRpcSplatRoute: typeof ApiRpcSplatRoute
   CasesSlugExportDotjsonRoute: typeof CasesSlugExportDotjsonRoute
   CasesSlugExportDotmdRoute: typeof CasesSlugExportDotmdRoute
@@ -221,6 +286,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/feed.xml': {
+      id: '/feed.xml'
+      path: '/feed.xml'
+      fullPath: '/feed.xml'
+      preLoaderRoute: typeof FeedDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/mod': {
       id: '/mod'
       path: '/mod'
@@ -228,11 +307,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ModRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/robots.txt': {
+      id: '/robots.txt'
+      path: '/robots.txt'
+      fullPath: '/robots.txt'
+      preLoaderRoute: typeof RobotsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sign-in': {
       id: '/sign-in'
       path: '/sign-in'
       fullPath: '/sign-in'
       preLoaderRoute: typeof SignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/submit': {
@@ -291,6 +384,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/og/$': {
+      id: '/api/og/$'
+      path: '/api/og/$'
+      fullPath: '/api/og/$'
+      preLoaderRoute: typeof ApiOgSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/rpc/$': {
       id: '/api/rpc/$'
       path: '/api/rpc/$'
@@ -317,8 +417,12 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  FeedDotxmlRoute: FeedDotxmlRoute,
+  LlmsDottxtRoute: LlmsDottxtRoute,
   ModRoute: ModRoute,
+  RobotsDottxtRoute: RobotsDottxtRoute,
   SignInRoute: SignInRoute,
+  SitemapDotxmlRoute: SitemapDotxmlRoute,
   SubmitRoute: SubmitRoute,
   ApiMcpRoute: ApiMcpRoute,
   CasesSlugRoute: CasesSlugRoute,
@@ -327,6 +431,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAiEvaluateRoute: ApiAiEvaluateRoute,
   ApiAiPanelRoute: ApiAiPanelRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiOgSplatRoute: ApiOgSplatRoute,
   ApiRpcSplatRoute: ApiRpcSplatRoute,
   CasesSlugExportDotjsonRoute: CasesSlugExportDotjsonRoute,
   CasesSlugExportDotmdRoute: CasesSlugExportDotmdRoute,

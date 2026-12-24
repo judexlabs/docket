@@ -33,6 +33,14 @@ export const Route = createRootRoute({
         content:
           'Open evidence docket for falsifying product and engineering ideas with verified exhibits, challenges, and a searchable public Kill Log.',
       },
+      { property: 'og:title', content: 'Docket — Open Evidence Docket for Ideas' },
+      {
+        property: 'og:description',
+        content:
+          'Open evidence docket for falsifying product and engineering ideas with verified exhibits, challenges, and a searchable public Kill Log.',
+      },
+      { property: 'og:type', content: 'website' },
+      { name: 'twitter:card', content: 'summary_large_image' },
     ],
     links: [{ rel: 'stylesheet', href: globalCssUrl }],
   }),

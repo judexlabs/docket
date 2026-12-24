@@ -429,18 +429,28 @@ function CaseDossierPage() {
 
 export const Route = createFileRoute('/cases/$slug')({
   loader: ({ params }) => loadCaseBySlug({ data: { slug: params.slug } }),
-  head: ({ loaderData }) => ({
-    meta: [
-      {
-        title: loaderData?.dossier
-          ? `${loaderData.dossier.title} — Docket`
-          : 'Case not found — Docket',
-      },
-      {
-        name: 'description',
-        content: loaderData?.dossier?.oneLiner ?? 'Docket case dossier.',
-      },
-    ],
-  }),
+  head: ({ loaderData }) => {
+    const dossier = loaderData?.dossier;
+
+    const title = dossier ? `${dossier.title} — Docket` : 'Case not found — Docket';
+
+    const description = dossier?.oneLiner ?? 'Docket case dossier.';
+
+    const ogImage = dossier
+      ? `https://docket.judexlabs.com/api/og/${encodeURIComponent(dossier.slug)}.png`
+      : undefined;
+
+    return {
+      meta: [
+        { title },
+        { name: 'description', content: description },
+        { property: 'og:title', content: title },
+        { property: 'og:description', content: description },
+        { property: 'og:type', content: 'article' },
+        ...(ogImage ? [{ property: 'og:image', content: ogImage }] : []),
+        { name: 'twitter:card', content: 'summary_large_image' },
+      ],
+    };
+  },
   component: CaseDossierPage,
 });

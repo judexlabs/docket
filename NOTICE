@@ -25,3 +25,17 @@ origin of the work or to reproduce this NOTICE file.
   (see `cases/LICENSE`).
 - Third-party exhibit excerpts cited within case files remain the property of
   their respective copyright holders and are excluded from CC BY-SA 4.0.
+
+## OpenGraph Rendering Fonts (SIL OFL-1.1)
+
+Dynamic OpenGraph case cards rendered by `@judexlabs/docket-web` load the
+following open-source typefaces from runtime R2 object storage (`assets/fonts/`).
+Each typeface is licensed under the SIL Open Font License, Version 1.1
+(`OFL-1.1`, https://openfontlicense.org/):
+
+- **Inter** — Copyright 2020 The Inter Project Authors
+  (https://github.com/rsms/inter) — SIL Open Font License 1.1.
+- **JetBrains Mono** — Copyright 2020 The JetBrains Mono Project Authors
+  (https://github.com/JetBrains/JetBrainsMono) — SIL Open Font License 1.1.
+- **Noto Sans SC** — Copyright 2014-2021 Adobe / Google Noto Project Authors
+  (https://github.com/notofonts/noto-cjk) — SIL Open Font License 1.1.
