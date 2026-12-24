@@ -349,7 +349,7 @@ export const evaluationsRouter = {
 
       const fastConfig = resolveAiProviderConfig(context.env, null, 'fast');
 
-      const hasPlatformKey = panelConfig.enabled || fastConfig.enabled;
+      const hasPlatformKey = panelConfig.enabled && fastConfig.enabled;
 
       const workflow = getPanelWorkflowBinding(context.env.PANEL_WORKFLOW);
 

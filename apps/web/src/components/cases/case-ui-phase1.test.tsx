@@ -5,7 +5,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { AiPanelSection } from './ai-panel-section.tsx';
@@ -394,5 +394,105 @@ describe('Phase 1 trust and attribution UI', () => {
     expect(fresh.container.textContent ?? '').not.toContain('Outdated (edited)');
 
     await fresh.unmount();
+  });
+
+  it('ChallengeList applies each prefillChallenge.key only once across re-renders and new onAddChallenge refs', async () => {
+    let updateProps: ((next: { key: number; riskCode: string; rationale: string }) => void) | null =
+      null;
+
+    let forceParentRender: (() => void) | null = null;
+
+    function Wrapper() {
+      const [prefill, setPrefill] = useState({
+        key: 1,
+        riskCode: 'CHANNEL_RISK',
+        rationale: 'Single platform API risk.',
+      });
+
+      const [, setTick] = useState(0);
+
+      updateProps = setPrefill;
+
+      forceParentRender = () => setTick((t) => t + 1);
+
+      return (
+        <ChallengeList
+          challenges={[]}
+          viewerId="usr_1"
+          viewerRole="user"
+          prefillChallenge={{
+            key: prefill.key,
+            riskCode: prefill.riskCode,
+            severity: 'CRITICAL',
+            rationale: prefill.rationale,
+          }}
+          onAddChallenge={async () => undefined}
+        />
+      );
+    }
+
+    const view = await renderWithRouter(<Wrapper />);
+
+    const riskInput = view.container.querySelector(
+      'input[aria-label="Challenge risk code"]',
+    ) as HTMLInputElement | null;
+
+    const rationaleInput = view.container.querySelector(
+      'textarea[aria-label="Challenge rationale"]',
+    ) as HTMLTextAreaElement | null;
+
+    expect(riskInput?.value).toBe('CHANNEL_RISK');
+    expect(rationaleInput?.value).toBe('Single platform API risk.');
+
+    await act(async () => {
+      const inputDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+
+      inputDesc?.set?.call(riskInput, 'EDITED_RISK');
+
+      riskInput!.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const areaDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+
+      areaDesc?.set?.call(rationaleInput, 'User edited rationale.');
+
+      rationaleInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await act(async () => {
+      forceParentRender?.();
+    });
+
+    expect(riskInput?.value).toBe('EDITED_RISK');
+    expect(rationaleInput?.value).toBe('User edited rationale.');
+
+    const cancelBtn = Array.from(view.container.querySelectorAll('button')).find(
+      (btn) => (btn.textContent ?? '').trim() === 'Cancel',
+    );
+
+    expect(cancelBtn).toBeDefined();
+
+    await act(async () => {
+      cancelBtn?.click();
+    });
+
+    expect(view.container.querySelector('input[aria-label="Challenge risk code"]')).toBeNull();
+
+    await act(async () => {
+      forceParentRender?.();
+    });
+
+    expect(view.container.querySelector('input[aria-label="Challenge risk code"]')).toBeNull();
+
+    await act(async () => {
+      updateProps?.({ key: 2, riskCode: 'SECOND_RISK', rationale: 'Fresh prefill rationale.' });
+    });
+
+    const reopenedRisk = view.container.querySelector(
+      'input[aria-label="Challenge risk code"]',
+    ) as HTMLInputElement | null;
+
+    expect(reopenedRisk?.value).toBe('SECOND_RISK');
+
+    await view.unmount();
   });
 });

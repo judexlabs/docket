@@ -6,12 +6,13 @@ import {
   EvaluationOutputSchema,
   type LifecycleState,
   type PanelRole,
+  PanelSynthesisSchema,
   SignalTypeSchema,
   VerificationStatusSchema,
   canTransitionCase,
   synthesizePanelRun,
 } from '@judexlabs/docket-protocol';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { DocketDb } from '../../db/index.ts';
 import { cases, challenges, evaluations, exhibits, panelRuns } from '../../db/schema.ts';
 import type { EvaluationResult } from '../ai/evaluate.ts';
@@ -20,7 +21,7 @@ import type {
   HeuristicChallengeInput,
   HeuristicExhibitInput,
 } from '../ai/heuristic.ts';
-import { recomputeCaseAggregates } from '../case-aggregates.ts';
+import { countOpenCriticalKillCriteria, recomputeCaseAggregates } from '../case-aggregates.ts';
 
 export const PANEL_SEAT_ROLES = [
   'INTAKE_TRIAGE',
@@ -209,13 +210,70 @@ export async function finalizePanelRun(
     openCriticalEvidenceChallenges: input.openCriticalEvidenceChallenges,
   });
 
+  const panelOpenCriticalKillCount = synthesized.synthesis.topKillCriteria.filter(
+    (criterion) =>
+      criterion.severity === 'CRITICAL' &&
+      (criterion.status === 'OPEN' || criterion.status === 'CONFIRMED_FATAL'),
+  ).length;
+
+  const existingEvalRows = await db
+    .select({
+      panelRole: evaluations.panelRole,
+      killCriteriaJson: evaluations.killCriteriaJson,
+    })
+    .from(evaluations)
+    .where(eq(evaluations.caseId, input.caseId))
+    .orderBy(asc(evaluations.createdAt));
+
+  const effectiveEvalRows = input.atomicInsert
+    ? [
+        ...existingEvalRows,
+        ...input.atomicInsert.rows.map((row) => ({
+          panelRole: row.panelRole,
+          killCriteriaJson: row.killCriteriaJson,
+        })),
+      ]
+    : existingEvalRows;
+
+  const preCombinedCriticalKill = Math.max(
+    panelOpenCriticalKillCount,
+    countOpenCriticalKillCriteria(effectiveEvalRows),
+  );
+
+  const blockedByExternalCriticalKill =
+    synthesized.status === 'COMPLETED' &&
+    synthesized.consensusVerdict === 'VIABLE' &&
+    preCombinedCriticalKill > panelOpenCriticalKillCount;
+
+  const consensusVerdict = blockedByExternalCriticalKill
+    ? ('NEEDS_EVIDENCE' as const)
+    : synthesized.consensusVerdict;
+
+  const synthesis = blockedByExternalCriticalKill
+    ? PanelSynthesisSchema.parse({
+        ...synthesized.synthesis,
+        consensusPoints: synthesized.synthesis.consensusPoints.filter(
+          (point) => !point.toLowerCase().includes('no open critical blockers'),
+        ),
+        dissentPoints: [
+          ...synthesized.synthesis.dissentPoints,
+          {
+            topic: 'Persisted critical kill criteria',
+            summary: `Promotion to VIABLE blocked by ${preCombinedCriticalKill} open critical kill criterion/criteria in persisted evaluations; consensus verdict adjusted to NEEDS_EVIDENCE.`,
+            fatalDissent: false,
+            roles: [],
+          },
+        ],
+      })
+    : synthesized.synthesis;
+
   const panelPatch = {
     status: synthesized.status,
-    seatsCompleted: synthesized.synthesis.seatsCompleted,
+    seatsCompleted: synthesis.seatsCompleted,
     seatsTotal: PANEL_SEAT_ROLES.length,
     evaluationIdsJson: JSON.stringify(input.evaluationIds),
-    consensusVerdict: synthesized.consensusVerdict,
-    synthesisJson: JSON.stringify(synthesized.synthesis),
+    consensusVerdict,
+    synthesisJson: JSON.stringify(synthesis),
     errorMessage: input.errorMessage ? input.errorMessage.slice(0, 400) : null,
     completedAt: nowMs,
   };
@@ -264,14 +322,8 @@ export async function finalizePanelRun(
       input.currentState !== 'PRECEDENT' &&
       input.currentState !== 'DISMISSED'
     ) {
-      const panelOpenCriticalKillCount = synthesized.synthesis.topKillCriteria.filter(
-        (criterion) =>
-          criterion.severity === 'CRITICAL' &&
-          (criterion.status === 'OPEN' || criterion.status === 'CONFIRMED_FATAL'),
-      ).length;
-
       const combinedCriticalKill = Math.max(
-        panelOpenCriticalKillCount,
+        preCombinedCriticalKill,
         postAggregates.openCriticalKillCriteria,
       );
 
@@ -287,10 +339,9 @@ export async function finalizePanelRun(
 
       if (nextState !== input.currentState) {
         const hasChallenged =
-          synthesized.consensusVerdict === 'CHALLENGED' ||
+          consensusVerdict === 'CHALLENGED' ||
           (synthesized.status === 'PARTIAL' &&
-            (synthesized.synthesis.verdictCounts.FATAL_KILL > 0 ||
-              synthesized.synthesis.verdictCounts.CHALLENGED > 0));
+            (synthesis.verdictCounts.FATAL_KILL > 0 || synthesis.verdictCounts.CHALLENGED > 0));
 
         const transition = canTransitionCase(input.currentState, nextState, {
           actor: 'system',
@@ -298,17 +349,30 @@ export async function finalizePanelRun(
           openCriticalEvidenceChallenges: postAggregates.openCriticalEvidenceChallenges,
           openCriticalKillCriteria: combinedCriticalKill,
           hasFatalKillVerdict:
-            synthesized.status === 'COMPLETED' && synthesized.consensusVerdict === 'FATAL_KILL',
+            synthesized.status === 'COMPLETED' && consensusVerdict === 'FATAL_KILL',
           hasChallengedVerdict: hasChallenged,
         });
 
         if (transition.allowed) {
-          await db
+          const [updatedCase] = await db
             .update(cases)
             .set({ lifecycleState: nextState, updatedAt: nowMs })
-            .where(and(eq(cases.id, input.caseId), eq(cases.lifecycleState, input.currentState)));
+            .where(and(eq(cases.id, input.caseId), eq(cases.lifecycleState, input.currentState)))
+            .returning({ lifecycleState: cases.lifecycleState });
 
-          finalLifecycleState = nextState;
+          if (updatedCase) {
+            finalLifecycleState = updatedCase.lifecycleState as LifecycleState;
+          } else {
+            const [liveCase] = await db
+              .select({ lifecycleState: cases.lifecycleState })
+              .from(cases)
+              .where(eq(cases.id, input.caseId))
+              .limit(1);
+
+            if (liveCase) {
+              finalLifecycleState = liveCase.lifecycleState as LifecycleState;
+            }
+          }
         }
       }
     }
@@ -323,8 +387,8 @@ export async function finalizePanelRun(
       ...panelPatch,
     },
     status: synthesized.status,
-    consensusVerdict: synthesized.consensusVerdict,
-    synthesis: synthesized.synthesis,
+    consensusVerdict,
+    synthesis,
     lifecycleState: finalLifecycleState,
   };
 }

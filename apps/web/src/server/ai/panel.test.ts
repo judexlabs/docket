@@ -704,6 +704,26 @@ describe('4-seat blind panel Workflow and BYOK /api/ai/panel', () => {
 
     expect(result.lifecycleState).toBe('CHALLENGED');
 
+    expect(result.consensusVerdict).toBe('NEEDS_EVIDENCE');
+
+    expect(
+      result.synthesis.consensusPoints.some((point) =>
+        point.toLowerCase().includes('no open critical blockers'),
+      ),
+    ).toBe(false);
+
+    expect(
+      result.synthesis.dissentPoints.some(
+        (point) => point.topic === 'Persisted critical kill criteria',
+      ),
+    ).toBe(true);
+
+    const runRow = sqlite
+      .prepare('SELECT consensus_verdict FROM panel_runs WHERE id = ?')
+      .get(runId) as { consensus_verdict: string };
+
+    expect(runRow.consensus_verdict).toBe('NEEDS_EVIDENCE');
+
     expect(
       (
         sqlite.prepare('SELECT lifecycle_state FROM cases WHERE id = ?').get(created.id) as {
@@ -711,5 +731,138 @@ describe('4-seat blind panel Workflow and BYOK /api/ai/panel', () => {
         }
       ).lifecycle_state,
     ).toBe('CHALLENGED');
+  });
+
+  it('falls back cleanly to heuristic review when only one AI tier key is configured', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    let workflowCalls = 0;
+
+    const env = baseEnv(d1, {
+      AI_API_KEY: undefined,
+      AI_FAST_API_KEY: 'sk-fast-only-key',
+      AI_PANEL_API_KEY: undefined,
+      PANEL_WORKFLOW: {
+        async create() {
+          workflowCalls += 1;
+
+          return { id: 'should_not_run' };
+        },
+      },
+    });
+
+    const serverUrl = await startServer(env);
+
+    const actor = await createActor(env, serverUrl, 'one-tier@example.org');
+
+    const rpc = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${actor.apiKey}` },
+    });
+
+    const created = await rpc.cases.create({
+      title: 'Single Tier Key Fallback Case',
+      oneLiner:
+        'Ensures missing panel tier key triggers deterministic fallback without quota burn.',
+      targetPersona: 'Independent builders',
+      category: 'devtools',
+    });
+
+    const run = await rpc.evaluations.triggerPanel({ caseId: created.id });
+
+    expect(run.status).toBe('COMPLETED');
+    expect(run.seatsCompleted).toBe(4);
+    expect(workflowCalls).toBe(0);
+
+    const evals = sqlite
+      .prepare('SELECT model_id FROM evaluations WHERE panel_run_id = ?')
+      .all(run.id) as Array<{ model_id: string }>;
+
+    expect(evals).toHaveLength(4);
+    expect(evals.every((row) => row.model_id === 'docket-heuristic-v1')).toBe(true);
+
+    const db = createDb(d1);
+
+    expect(await getDailyBudgetUsed(db, 'ai_eval')).toBe(0);
+
+    expect(await getDailyBudgetUsed(db, 'workflow_run')).toBe(0);
+  });
+
+  it('returns the live database lifecycleState when the optimistic-CAS update loses a race', async () => {
+    const { sqlite, d1 } = createTestD1();
+
+    const env = baseEnv(d1, { AI_API_KEY: 'sk-platform-panel-key' });
+
+    const serverUrl = await startServer(env);
+
+    const actor = await createActor(env, serverUrl, 'cas-loss@example.org');
+
+    const rpc = createDocketRpcClient({
+      baseUrl: serverUrl,
+      headers: { authorization: `Bearer ${actor.apiKey}` },
+    });
+
+    const created = await rpc.cases.create({
+      title: 'Concurrent Dismissal CAS Case',
+      oneLiner: 'Ensures finalizePanelRun reports live state if a concurrent transition won.',
+      targetPersona: 'Small engineering teams',
+      category: 'devtools',
+    });
+
+    sqlite
+      .prepare(
+        "INSERT INTO exhibits (id, case_id, author_id, signal_type, source_url, excerpt_text, snapshot_sha256, verification_status, captured_at, created_at) VALUES (?, ?, ?, 'USER_COMPLAINT', 'https://example.com/cas', 'Verified pain quote.', 'abc', 'VERIFIED', ?, ?)",
+      )
+      .run('exh_cas_01', created.id, actor.userId, Date.now(), Date.now());
+
+    sqlite.prepare("UPDATE cases SET lifecycle_state = 'DISMISSED' WHERE id = ?").run(created.id);
+
+    const runId = 'pnl_cas_lost';
+
+    sqlite
+      .prepare(
+        'INSERT INTO panel_runs (id, case_id, triggered_by, status, seats_completed, seats_total, created_at) VALUES (?, ?, ?, ?, 0, 4, ?)',
+      )
+      .run(runId, created.id, actor.userId, 'QUEUED', Date.now());
+
+    const result = await finalizePanelRun(createDb(d1), {
+      runId,
+      caseId: created.id,
+      currentState: 'EXAMINING',
+      seats: (
+        [
+          'INTAKE_TRIAGE',
+          'DISTRIBUTION_RED_TEAM',
+          'MONETIZATION_RED_TEAM',
+          'MOAT_RED_TEAM',
+        ] as const
+      ).map((role) => ({
+        panelRole: role,
+        verdict: 'VIABLE' as const,
+        summary: 'Looks viable.',
+        scores: {
+          evidenceStrength: 75,
+          marketSignal: 75,
+          executionMoat: 75,
+          survivalRisk: 25,
+          composite: 75,
+        },
+        killCriteria: [],
+        evidenceLedger: [],
+      })),
+      evaluationIds: [],
+      verifiedExhibitCount: 1,
+      openCriticalEvidenceChallenges: 0,
+    });
+
+    expect(result.lifecycleState).toBe('DISMISSED');
+
+    expect(
+      (
+        sqlite.prepare('SELECT lifecycle_state FROM cases WHERE id = ?').get(created.id) as {
+          lifecycle_state: string;
+        }
+      ).lifecycle_state,
+    ).toBe('DISMISSED');
   });
 });

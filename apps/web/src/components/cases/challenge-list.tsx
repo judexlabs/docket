@@ -1,7 +1,7 @@
 import type { ChallengeBasis, ChallengeSeverity } from '@judexlabs/docket-protocol';
 import { Link } from '@tanstack/react-router';
 import { ChevronDown, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { extractErrorMessage } from '@/lib/ai-stream.ts';
 import type { ChallengeItem, ExhibitItem } from '@/lib/case/types.ts';
 import { formatUtcDate, parseLinkedExhibitIds } from '@/lib/case/ui.ts';
@@ -92,10 +92,20 @@ export function ChallengeList({
 
   const [error, setError] = useState<string | null>(null);
 
+  const lastPrefillKeyRef = useRef<number | null>(null);
+
+  const canAddChallenge = Boolean(onAddChallenge);
+
   useEffect(() => {
-    if (!prefillChallenge || !onAddChallenge) {
+    if (!prefillChallenge || !canAddChallenge) {
       return;
     }
+
+    if (lastPrefillKeyRef.current === prefillChallenge.key) {
+      return;
+    }
+
+    lastPrefillKeyRef.current = prefillChallenge.key;
 
     setBasis('HYPOTHESIS');
 
@@ -110,7 +120,7 @@ export function ChallengeList({
     setError(null);
 
     setFormOpen(true);
-  }, [prefillChallenge, onAddChallenge]);
+  }, [prefillChallenge, canAddChallenge]);
 
   const isModOrAdmin = viewerRole === 'mod' || viewerRole === 'admin';
 
