@@ -19,6 +19,7 @@ type CaseTransitionContext = {
   hasFatalKillVerdict?: boolean;
   hasChallengedVerdict?: boolean;
   precedentOutcome?: PrecedentOutcome;
+  editReason?: 'substantive_edit';
 };
 
 type TransitionResult = {
@@ -137,12 +138,22 @@ export function canTransitionCase(
   }
 
   if (from === 'VIABLE' && to === 'EXAMINING') {
+    if (
+      ctx.editReason === 'substantive_edit' &&
+      (ctx.actor === 'author' ||
+        ctx.actor === 'mod' ||
+        ctx.actor === 'admin' ||
+        ctx.actor === 'system')
+    ) {
+      return allow();
+    }
+
     if (ctx.actor === 'system' && ctx.verifiedExhibitCount === 0) {
       return allow();
     }
 
     return deny(
-      'Only the system may return a VIABLE case to EXAMINING when no verified exhibits remain.',
+      'Only the system may return a VIABLE case to EXAMINING when no verified exhibits remain, or after a substantive edit.',
     );
   }
 

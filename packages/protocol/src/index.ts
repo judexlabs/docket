@@ -1,3 +1,7 @@
+export { matchExhibitExcerpt } from './excerpt-match.ts';
+
+export { formatCaseExportMarkdown } from './export-markdown.ts';
+
 export {
   canTransitionCase,
   canTransitionChallengeStatus,
@@ -20,12 +24,14 @@ export {
   EvaluationVerdictSchema,
   EvidenceLedgerEntrySchema,
   EvidenceLedgerTierSchema,
+  ExcerptMatchStatusSchema,
   ExhibitInputSchema,
   KillCriterionSchema,
   LifecycleStateSchema,
   PanelRoleSchema,
   PrecedentInputSchema,
   PrecedentOutcomeSchema,
+  PrecedentVerificationStatusSchema,
   QualityTierSchema,
   ScoreDimensionsSchema,
   SignalTypeSchema,
@@ -44,12 +50,14 @@ export type {
   EvaluationVerdict,
   EvidenceLedgerEntry,
   EvidenceLedgerTier,
+  ExcerptMatchStatus,
   ExhibitInput,
   KillCriterion,
   LifecycleState,
   PanelRole,
   PrecedentInput,
   PrecedentOutcome,
+  PrecedentVerificationStatus,
   QualityTier,
   ScoreDimensions,
   SignalType,

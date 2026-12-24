@@ -222,4 +222,87 @@ describe('scoring and evidence contracts', () => {
       }).success,
     ).toBe(true);
   });
+
+  it('excludes PENDING and REJECTED terminal precedents from PRECEDENT_BACKED, weightedPoints, and heatScore', () => {
+    const baseInput = {
+      exhibits: [{ verificationStatus: 'VERIFIED' as const }],
+      challenges: [],
+      evaluations: [],
+      voteScore: 0,
+      createdAtSec: EPOCH_2026,
+    };
+
+    const withPending = computeCaseScores({
+      ...baseInput,
+      precedents: [{ outcome: 'SHIPPED_ACTIVE', verificationStatus: 'PENDING' }],
+    });
+
+    const withRejected = computeCaseScores({
+      ...baseInput,
+      precedents: [{ outcome: 'SHUTDOWN_CONFIRMED_KILL', verificationStatus: 'REJECTED' }],
+    });
+
+    const withVerified = computeCaseScores({
+      ...baseInput,
+      precedents: [{ outcome: 'SHIPPED_ACTIVE', verificationStatus: 'VERIFIED' }],
+    });
+
+    const withLegacyDefault = computeCaseScores({
+      ...baseInput,
+      precedents: [{ outcome: 'SHIPPED_ACTIVE' }],
+    });
+
+    expect(withPending.shippedOrShutdownPrecedentCount).toBe(0);
+    expect(withPending.qualityTier).toBe('EVIDENCED');
+    expect(withPending.weightedPoints).toBe(6);
+
+    expect(withRejected.shippedOrShutdownPrecedentCount).toBe(0);
+    expect(withRejected.qualityTier).toBe('EVIDENCED');
+    expect(withRejected.weightedPoints).toBe(6);
+
+    expect(withVerified.shippedOrShutdownPrecedentCount).toBe(1);
+    expect(withVerified.qualityTier).toBe('PRECEDENT_BACKED');
+    expect(withVerified.weightedPoints).toBe(18);
+    expect(withVerified.heatScore).toBeGreaterThan(withPending.heatScore);
+
+    expect(withLegacyDefault.shippedOrShutdownPrecedentCount).toBe(1);
+    expect(withLegacyDefault.qualityTier).toBe('PRECEDENT_BACKED');
+    expect(withLegacyDefault.weightedPoints).toBe(18);
+  });
+
+  it('parses both schemaVersion 1.0.0 and 1.1.0 in CaseExportSchema', () => {
+    const samplePath = resolve(import.meta.dirname, '../../../cases/2026/sample-case.json');
+    const raw = JSON.parse(readFileSync(samplePath, 'utf8')) as Record<string, unknown>;
+
+    const v10 = CaseExportSchema.parse(raw);
+
+    expect(v10.schemaVersion).toBe('1.0.0');
+
+    const v11 = CaseExportSchema.parse({
+      ...raw,
+      schemaVersion: '1.1.0',
+      dismissReason: 'Confirmed overlap with incumbent feature.',
+      editedAt: '2026-03-17T00:00:00.000Z',
+      exhibits: (raw['exhibits'] as Array<Record<string, unknown>>).map((exhibit) => ({
+        ...exhibit,
+        excerptMatchStatus: 'EXACT',
+      })),
+      precedents: [
+        {
+          id: 'prc_001',
+          name: 'Prior Tool',
+          outcome: 'SHIPPED_ACTIVE',
+          verificationStatus: 'VERIFIED',
+          summary: 'Shipped and remains actively maintained in production.',
+          createdAt: '2026-03-17T01:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(v11.schemaVersion).toBe('1.1.0');
+    expect(v11.dismissReason).toBe('Confirmed overlap with incumbent feature.');
+    expect(v11.editedAt).toBe('2026-03-17T00:00:00.000Z');
+    expect(v11.exhibits[0]?.excerptMatchStatus).toBe('EXACT');
+    expect(v11.precedents[0]?.verificationStatus).toBe('VERIFIED');
+  });
 });

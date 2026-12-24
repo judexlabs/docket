@@ -366,4 +366,47 @@ describe('lifecycle state machine', () => {
       }),
     ).toBe('VIABLE');
   });
+
+  it('allows VIABLE -> EXAMINING on substantive_edit for any valid actor, rejects without editReason when exhibits exist, and blocks DISMISSED/PRECEDENT', () => {
+    for (const actor of ['author', 'mod', 'admin', 'system'] as const) {
+      expect(
+        canTransitionCase('VIABLE', 'EXAMINING', {
+          actor,
+          verifiedExhibitCount: 2,
+          openCriticalEvidenceChallenges: 0,
+          editReason: 'substantive_edit',
+        }).allowed,
+      ).toBe(true);
+    }
+
+    for (const actor of ['author', 'mod', 'admin', 'system'] as const) {
+      expect(
+        canTransitionCase('VIABLE', 'EXAMINING', {
+          actor,
+          verifiedExhibitCount: 1,
+          openCriticalEvidenceChallenges: 0,
+        }).allowed,
+      ).toBe(false);
+    }
+
+    expect(
+      canTransitionCase('DISMISSED', 'EXAMINING', {
+        actor: 'author',
+        verifiedExhibitCount: 1,
+        openCriticalEvidenceChallenges: 0,
+        editReason: 'substantive_edit',
+      }).allowed,
+    ).toBe(false);
+
+    for (const actor of ['author', 'mod', 'admin', 'system'] as const) {
+      expect(
+        canTransitionCase('PRECEDENT', 'EXAMINING', {
+          actor,
+          verifiedExhibitCount: 1,
+          openCriticalEvidenceChallenges: 0,
+          editReason: 'substantive_edit',
+        }).allowed,
+      ).toBe(false);
+    }
+  });
 });

@@ -3,6 +3,7 @@ import type {
   ChallengeSeverity,
   ChallengeStatus,
   PrecedentOutcome,
+  PrecedentVerificationStatus,
   QualityTier,
   ScoreDimensions,
   VerificationStatus,
@@ -151,7 +152,10 @@ export function computeCaseScores(input: {
     status: ChallengeStatus;
   }>;
   evaluations: ReadonlyArray<{ panelRole: string; scores: ScoreDimensions }>;
-  precedents: ReadonlyArray<{ outcome: PrecedentOutcome }>;
+  precedents: ReadonlyArray<{
+    outcome: PrecedentOutcome;
+    verificationStatus?: PrecedentVerificationStatus;
+  }>;
   voteScore: number;
   createdAtSec?: number;
 }) {
@@ -174,8 +178,10 @@ export function computeCaseScores(input: {
       challenge.status === 'OPEN',
   ).length;
 
-  const shippedOrShutdownPrecedentCount = input.precedents.filter((precedent) =>
-    TERMINAL_PRECEDENT_OUTCOMES.has(precedent.outcome),
+  const shippedOrShutdownPrecedentCount = input.precedents.filter(
+    (precedent) =>
+      TERMINAL_PRECEDENT_OUTCOMES.has(precedent.outcome) &&
+      (precedent.verificationStatus ?? 'VERIFIED') === 'VERIFIED',
   ).length;
 
   const clampedVotes = clampVoteScore(input.voteScore);

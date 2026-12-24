@@ -23,8 +23,8 @@ export default defineConfig({
         'warn',
         {
           allow: {
-            'packages/protocol/src/index.ts': 58,
-            'packages/protocol/src/schemas.ts': 42,
+            'packages/protocol/src/index.ts': 64,
+            'packages/protocol/src/schemas.ts': 46,
             'apps/web/src/db/schema.ts': 19,
           },
         },

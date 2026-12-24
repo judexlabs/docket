@@ -93,6 +93,20 @@ export const VerificationStatusSchema = z.enum(['PENDING', 'VERIFIED', 'UNVERIFI
 
 export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
 
+export const ExcerptMatchStatusSchema = z.enum([
+  'PENDING',
+  'EXACT',
+  'PARTIAL',
+  'MISMATCH',
+  'UNCHECKED',
+]);
+
+export type ExcerptMatchStatus = z.infer<typeof ExcerptMatchStatusSchema>;
+
+export const PrecedentVerificationStatusSchema = z.enum(['PENDING', 'VERIFIED', 'REJECTED']);
+
+export type PrecedentVerificationStatus = z.infer<typeof PrecedentVerificationStatusSchema>;
+
 export const EvaluationVerdictSchema = z.enum([
   'VIABLE',
   'CHALLENGED',
@@ -198,6 +212,7 @@ const ExportedExhibitSchema = z.object({
   snapshotSha256: z.string().regex(/^[0-9a-f]{64}$/),
   httpStatus: z.number().int().min(100).max(599).nullable(),
   verificationStatus: VerificationStatusSchema,
+  excerptMatchStatus: ExcerptMatchStatusSchema.optional(),
   capturedAt: z.iso.datetime(),
   verifiedAt: z.iso.datetime().nullable(),
 });
@@ -225,11 +240,12 @@ const ExportedEvaluationSchema = EvaluationOutputSchema.extend({
 
 const ExportedPrecedentSchema = PrecedentInputSchema.extend({
   id: z.string().min(1),
+  verificationStatus: PrecedentVerificationStatusSchema.optional(),
   createdAt: z.iso.datetime(),
 });
 
 export const CaseExportSchema = z.object({
-  schemaVersion: z.literal('1.0.0'),
+  schemaVersion: z.enum(['1.0.0', '1.1.0']),
   license: z.literal('CC-BY-SA-4.0'),
   attributionNote: z.string().min(1),
   id: z.string().min(1),
@@ -242,6 +258,8 @@ export const CaseExportSchema = z.object({
   qualityTier: QualityTierSchema,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  editedAt: z.iso.datetime().nullable().optional(),
+  dismissReason: z.string().max(500).nullable().optional(),
   voteScore: z.number().int(),
   scores: ScoreDimensionsSchema.extend({
     heatScore: z.number().finite(),
