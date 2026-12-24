@@ -11,13 +11,83 @@ import {
   precedents,
   user,
 } from '../../db/schema.ts';
-import { cachedPublicProcedure } from './context.ts';
+import { cachedPublicProcedure, publicProcedure } from './context.ts';
 
 const MAX_PAGE_LIMIT = 50;
 
 const DEFAULT_PAGE_LIMIT = 20;
 
+const MAX_SIMILAR_LIMIT = 5;
+
+const MAX_FTS_TOKENS = 12;
+
+const SIMILAR_STOP_WORDS = new Set(
+  'a an and any are as at be been but by can did do does for from had has have he her his how if in into is it its may me my no not of on or our out per she so than that the their them then there these they this those to too up us use used using via was we were what when where which who why will with you your'.split(
+    ' ',
+  ),
+);
+
 const ListSortSchema = z.enum(['hot', 'top', 'challenged', 'kill_log', 'precedents', 'newest']);
+
+function isAsciiToken(token: string) {
+  for (let i = 0; i < token.length; i += 1) {
+    if (token.charCodeAt(i) > 0x7f) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Extracts deduplicated alphanumeric/Unicode tokens for FTS5 OR matching,
+ * removing common stop words and single-character ASCII noise.
+ */
+export function buildSimilarFts5Query(title: string, oneLiner?: string) {
+  const rawTokens = `${title} ${oneLiner ?? ''}`.match(/[\p{L}\p{N}]+/gu);
+
+  if (!rawTokens || rawTokens.length === 0) {
+    return null;
+  }
+
+  const seen = new Set<string>();
+
+  const terms: string[] = [];
+
+  for (const raw of rawTokens) {
+    const token = raw.toLowerCase();
+
+    if (SIMILAR_STOP_WORDS.has(token) || (isAsciiToken(token) && token.length < 2)) {
+      continue;
+    }
+
+    if (seen.has(token)) {
+      continue;
+    }
+
+    seen.add(token);
+
+    terms.push(`"${token}"*`);
+
+    if (terms.length >= MAX_FTS_TOKENS) {
+      break;
+    }
+  }
+
+  return terms.length > 0 ? terms.join(' OR ') : null;
+}
+
+const similarCachedProcedure = publicProcedure.use(async ({ context, next }) => {
+  const result = await next();
+
+  if (!context.actor && !context.hasCredentials) {
+    context.resHeaders?.set('Cache-Control', 'public, s-maxage=15');
+  } else {
+    context.resHeaders?.set('Cache-Control', 'private, no-store');
+  }
+
+  return result;
+});
 
 function buildFts5Query(raw: string) {
   const tokens = raw.match(/[\p{L}\p{N}]+/gu);
@@ -59,6 +129,54 @@ function decodeCursor(raw: string | undefined) {
 }
 
 export const casesReadProcedures = {
+  findSimilar: similarCachedProcedure
+    .input(
+      z.object({
+        title: z.string().max(200),
+        oneLiner: z.string().max(400).optional(),
+        limit: z.number().int().min(1).optional(),
+      }),
+    )
+    .handler(async ({ input, context }) => {
+      const ftsQuery = buildSimilarFts5Query(input.title, input.oneLiner);
+
+      if (!ftsQuery) {
+        return [];
+      }
+
+      const limit = Math.min(MAX_SIMILAR_LIMIT, Math.max(1, input.limit ?? MAX_SIMILAR_LIMIT));
+
+      const lifecyclePriority = sql<number>`CASE ${cases.lifecycleState}
+        WHEN 'DISMISSED' THEN 0
+        WHEN 'PRECEDENT' THEN 1
+        WHEN 'CHALLENGED' THEN 2
+        WHEN 'VIABLE' THEN 3
+        ELSE 4
+      END`;
+
+      return context.db
+        .select({
+          id: cases.id,
+          slug: cases.slug,
+          title: cases.title,
+          oneLiner: cases.oneLiner,
+          lifecycleState: cases.lifecycleState,
+          qualityTier: cases.qualityTier,
+          scoreComposite: cases.scoreComposite,
+          dismissReason: cases.dismissReason,
+        })
+        .from(cases)
+        .where(
+          and(
+            isNull(cases.deletedAt),
+            isNull(cases.hiddenAt),
+            sql`exists (select 1 from cases_fts where cases_fts.rowid = "cases"."rowid" and cases_fts match ${ftsQuery})`,
+          ),
+        )
+        .orderBy(asc(lifecyclePriority), desc(cases.heatScore), desc(cases.id))
+        .limit(limit);
+    }),
+
   list: cachedPublicProcedure
     .input(
       z

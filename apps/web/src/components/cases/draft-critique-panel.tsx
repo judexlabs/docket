@@ -33,7 +33,7 @@ export function DraftCritiquePanel({
   critique,
 }: DraftCritiquePanelProps) {
   return (
-    <aside className="flex flex-col gap-4 lg:col-span-2">
+    <div className="flex flex-col gap-4">
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
@@ -95,6 +95,6 @@ export function DraftCritiquePanel({
           ) : null}
         </div>
       ) : null}
-    </aside>
+    </div>
   );
 }

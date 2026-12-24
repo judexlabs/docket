@@ -3,6 +3,7 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DraftCritiquePanel } from '@/components/cases/draft-critique-panel.tsx';
+import { SimilarCasesCard, useSimilarCases } from '@/components/cases/similar-cases-card.tsx';
 import { TiptapEditor, emptyTiptapDoc } from '@/components/editor/tiptap-editor.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -85,6 +86,8 @@ function SubmitCasePage() {
   const [createdSlug, setCreatedSlug] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+
+  const similarCases = useSimilarCases(title, oneLiner);
 
   useEffect(() => {
     const saved = readByokKeyFromSession();
@@ -453,14 +456,17 @@ function SubmitCasePage() {
           </div>
         </form>
 
-        <DraftCritiquePanel
-          byokKey={byokKey}
-          persistInSession={persistInSession}
-          onUpdateByok={updateByok}
-          critiquing={critiquing}
-          onCritique={handleCritiqueDraft}
-          critique={critique}
-        />
+        <aside className="flex flex-col gap-4 lg:col-span-2">
+          <SimilarCasesCard items={similarCases.items} loading={similarCases.loading} />
+          <DraftCritiquePanel
+            byokKey={byokKey}
+            persistInSession={persistInSession}
+            onUpdateByok={updateByok}
+            critiquing={critiquing}
+            onCritique={handleCritiqueDraft}
+            critique={critique}
+          />
+        </aside>
       </div>
     </section>
   );
