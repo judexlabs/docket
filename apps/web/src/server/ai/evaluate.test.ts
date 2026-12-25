@@ -8,7 +8,7 @@ import { createParser } from '@openuidev/react-lang';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vite-plus/test';
-import { docketOpenUILibrary } from '../../components/openui/docket-library.tsx';
+import { getDocketOpenUILibrary } from '../../components/openui/docket-library.tsx';
 import { createDb } from '../../db/index.ts';
 import { compileEvaluationToOpenUI } from '../../lib/openui-spec.ts';
 import { getUtcDateKey } from '../budgets.ts';
@@ -390,6 +390,8 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
       sourceUrl: '',
     });
 
+    const docketOpenUILibrary = getDocketOpenUILibrary();
+
     const parser = createParser(docketOpenUILibrary.toJSONSchema(), docketOpenUILibrary.root);
 
     const parsed = parser.parse(result.openuiSpec!.openuiLang);
@@ -437,6 +439,8 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
       modelId: 'docket-heuristic-v1',
       degradedReason: 'NO_API_KEY',
     });
+
+    const docketOpenUILibrary = getDocketOpenUILibrary();
 
     const parser = createParser(docketOpenUILibrary.toJSONSchema(), docketOpenUILibrary.root);
 
@@ -550,6 +554,8 @@ describe('runStructuredEvaluation core behavior and grounding', () => {
     ]);
 
     expect(capturedCalls[0]?.temperature).toBeUndefined();
+
+    const docketOpenUILibrary = getDocketOpenUILibrary();
 
     const parser = createParser(docketOpenUILibrary.toJSONSchema(), docketOpenUILibrary.root);
 

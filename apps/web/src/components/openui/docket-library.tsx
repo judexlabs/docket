@@ -145,19 +145,25 @@ const ScoreBreakdown = defineComponent({
   },
 });
 
-export const docketOpenUILibrary = createLibrary({
-  root: 'EvaluationReport',
-  components: [
-    EvaluationReport,
-    VerdictBanner,
-    ScoreBreakdown,
-    KillCriteriaList,
-    EvidenceLedgerTable,
-    ExhibitReferenceCard,
-    DraftReadinessCard,
-    NextExperimentCard,
-  ],
-});
+let cachedDocketOpenUILibrary: ReturnType<typeof createLibrary> | null = null;
+
+export function getDocketOpenUILibrary() {
+  cachedDocketOpenUILibrary ??= createLibrary({
+    root: 'EvaluationReport',
+    components: [
+      EvaluationReport,
+      VerdictBanner,
+      ScoreBreakdown,
+      KillCriteriaList,
+      EvidenceLedgerTable,
+      ExhibitReferenceCard,
+      DraftReadinessCard,
+      NextExperimentCard,
+    ],
+  });
+
+  return cachedDocketOpenUILibrary;
+}
 
 interface DocketOpenUIRendererProps {
   spec?: DocketOpenUISpec | null;
@@ -211,7 +217,7 @@ export function DocketOpenUIRenderer({
   return (
     <div className={className} data-slot="openui-renderer">
       <Renderer
-        library={docketOpenUILibrary}
+        library={getDocketOpenUILibrary()}
         response={resolvedProgram}
         isStreaming={isStreaming}
       />
