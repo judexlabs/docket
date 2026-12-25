@@ -107,13 +107,17 @@ export function AiPanelSection({
   }, []);
 
   useEffect(() => {
-    if (evaluations.length > 0 && !evaluations.some((item) => item.id === selectedEvalId)) {
-      setSelectedEvalId(evaluations[0]!.id);
+    const firstEvaluation = evaluations[0];
+
+    if (firstEvaluation && !evaluations.some((item) => item.id === selectedEvalId)) {
+      setSelectedEvalId(firstEvaluation.id);
     }
   }, [evaluations, selectedEvalId]);
 
   const activeEval =
     evaluations.find((item) => item.id === selectedEvalId) ?? evaluations[0] ?? null;
+
+  const latestPanelRun = panelRuns[0];
 
   function updateByok(next: {
     apiKey: string;
@@ -305,8 +309,8 @@ export function AiPanelSection({
         </p>
       ) : null}
 
-      {panelRuns.length > 0 ? (
-        <PanelSynthesisCard run={panelRuns[0]!} onPromoteKillCriterion={onPromoteKillCriterion} />
+      {latestPanelRun ? (
+        <PanelSynthesisCard run={latestPanelRun} onPromoteKillCriterion={onPromoteKillCriterion} />
       ) : null}
 
       {evaluations.length > 1 ? (

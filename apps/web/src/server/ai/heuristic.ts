@@ -220,9 +220,9 @@ export function buildHeuristicEvaluation(input: {
     });
   }
 
-  if (openCritical.length === 0 && openHigh.length > 0) {
-    const firstHigh = openHigh[0]!;
+  const firstHigh = openHigh[0];
 
+  if (openCritical.length === 0 && firstHigh !== undefined) {
     killCriteria.push({
       code: sanitizeShort(firstHigh.riskCode, 80) || 'OPEN_HIGH_CHALLENGE',
       severity: 'HIGH',
@@ -243,7 +243,9 @@ export function buildHeuristicEvaluation(input: {
 
   const verifiedIds = verifiedExhibits.map((exhibit) => exhibit.id);
 
-  if (verifiedExhibits.length > 0) {
+  const firstVerifiedId = verifiedIds[0];
+
+  if (verifiedExhibits.length > 0 && firstVerifiedId !== undefined) {
     const distinctSignals = Array.from(
       new Set(verifiedExhibits.map((exhibit) => exhibit.signalType)),
     ).join(', ');
@@ -257,7 +259,7 @@ export function buildHeuristicEvaluation(input: {
     evidenceLedger.push({
       tier: 'INFERENCE',
       claim: `Attached verified evidence suggests initial signal for ${persona}, but durability and acquisition remain untested.`,
-      linkedExhibitIds: [verifiedIds[0]!],
+      linkedExhibitIds: [firstVerifiedId],
     });
   } else {
     evidenceLedger.push({

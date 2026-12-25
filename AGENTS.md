@@ -58,9 +58,12 @@ pnpm test
 pnpm check
 ```
 
-- `pnpm lint` runs `vp check --deny-warnings` (formatting, `@interfere/landmines`
-  and `vite-plus/prefer-vite-plus-imports` rules, and type-aware TypeScript checks).
-- `pnpm test` runs `vp test` across projects `protocol`, `web`, `cli`, and `mcp`.
+- `pnpm lint` runs `vp check --deny-warnings` (formatting, `@judexlabs/remand-lint`
+  `all` preset and `vite-plus/prefer-vite-plus-imports` rules, and type-aware
+  TypeScript checks). Note: `500`-line / `20`-file entropy guards will be
+  re-enabled via the `remand` CLI in Phase 2 (D7).
+- `pnpm test` runs `vp test` across projects `protocol`, `web`, `cli`, `mcp`,
+  and `tools`.
 - `pnpm format` runs `vp fmt`.
 - `pnpm check` runs `vp check --deny-warnings && vp test`.
 - Git pre-commit hook (`.vite-hooks/pre-commit`) runs `vp staged`, executing

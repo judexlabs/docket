@@ -31,7 +31,11 @@ export function parseArgTokens(tokens: string[], booleanFlags: ReadonlySet<strin
   const booleans = new Set<string>();
 
   for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i]!;
+    const token = tokens[i];
+
+    if (token === undefined) {
+      continue;
+    }
 
     if (token === '--') {
       positionals.push(...tokens.slice(i + 1));

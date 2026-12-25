@@ -237,16 +237,18 @@ async function handleCacheHit(
         nowMs,
       });
 
-      await upsertUrlCache(deps.db, {
-        urlHash: cached.normalizedUrlHash,
-        normalizedUrl: cached.normalizedUrl,
-        httpStatus: cached.httpStatus!,
-        snapshotSha256,
-        fullText: chosenText,
-        urlStatus: excerptText.length > 0 ? 'VERIFIED' : 'UNVERIFIED',
-        fetchSource: 'browser',
-        nowMs,
-      });
+      if (cached.httpStatus !== null) {
+        await upsertUrlCache(deps.db, {
+          urlHash: cached.normalizedUrlHash,
+          normalizedUrl: cached.normalizedUrl,
+          httpStatus: cached.httpStatus,
+          snapshotSha256,
+          fullText: chosenText,
+          urlStatus: excerptText.length > 0 ? 'VERIFIED' : 'UNVERIFIED',
+          fetchSource: 'browser',
+          nowMs,
+        });
+      }
 
       return toResult({
         normalizedUrl: cached.normalizedUrl,

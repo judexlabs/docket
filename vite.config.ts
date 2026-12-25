@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import landminesAll from '@interfere/landmines/configs/all.json' with { type: 'json' };
+import remandLintAll from '@judexlabs/remand-lint/oxlint/all' with { type: 'json' };
 import { defineConfig, type UserConfig } from 'vite-plus';
 
 const ignorePatterns = ['dist/**', '**/routeTree.gen.ts'];
@@ -12,26 +12,41 @@ export default defineConfig({
     ignorePatterns: [...ignorePatterns, 'docs/superpowers/**'],
   },
   lint: {
-    extends: [landminesAll as NonNullable<UserConfig['lint']>],
+    extends: [remandLintAll as NonNullable<UserConfig['lint']>],
     jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
     options: {
       typeAware: true,
       typeCheck: true,
     },
     rules: {
-      'landmines/max-exports-per-module': [
-        'warn',
-        {
-          allow: {
-            'packages/protocol/src/index.ts': 67,
-            'packages/protocol/src/schemas.ts': 46,
-            'apps/web/src/db/schema.ts': 19,
-          },
-        },
-      ],
-      'landmines/package-scripts': ['warn', { names: ['check'] }],
       'vite-plus/prefer-vite-plus-imports': 'error',
     },
+    overrides: [
+      {
+        files: ['packages/protocol/src/index.ts'],
+        rules: {
+          'remand-lint/max-exports-per-module': ['error', { max: 67 }],
+        },
+      },
+      {
+        files: ['packages/protocol/src/schemas.ts'],
+        rules: {
+          'remand-lint/max-exports-per-module': ['error', { max: 46 }],
+        },
+      },
+      {
+        files: ['apps/web/src/db/schema.ts'],
+        rules: {
+          'remand-lint/max-exports-per-module': ['error', { max: 18 }],
+        },
+      },
+      {
+        files: ['**/*.test.{ts,tsx}', '**/test-sqlite-d1.ts'],
+        rules: {
+          'remand-lint/no-double-type-assertion': 'off',
+        },
+      },
+    ],
     ignorePatterns,
   },
   staged: {

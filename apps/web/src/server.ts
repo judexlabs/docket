@@ -1,8 +1,4 @@
-import type {
-  ExecutionContext,
-  ExportedHandler,
-  Response as WorkerResponse,
-} from '@cloudflare/workers-types';
+import type { ExecutionContext, ScheduledController } from '@cloudflare/workers-types';
 import handler from '@tanstack/react-start/server-entry';
 import { createDb } from './db/index.ts';
 import type { DocketEnv } from './server/env.ts';
@@ -10,17 +6,13 @@ import { runWithExecutionContext } from './server/execution-context.ts';
 import { runDailyMaintenance } from './server/runtime/cron-maintenance.ts';
 import { withAnonymousSsrCache } from './server/runtime/ssr-cache.ts';
 
-const worker: ExportedHandler<DocketEnv> = {
-  async fetch(request, _env, ctx: ExecutionContext) {
-    const response = await runWithExecutionContext(ctx, () =>
-      withAnonymousSsrCache(request as unknown as Request, ctx, async () =>
-        handler.fetch(request as unknown as Request),
-      ),
+const worker = {
+  async fetch(request: Request, _env: DocketEnv, ctx: ExecutionContext): Promise<Response> {
+    return runWithExecutionContext(ctx, () =>
+      withAnonymousSsrCache(request, ctx, async () => handler.fetch(request)),
     );
-
-    return response as unknown as WorkerResponse;
   },
-  scheduled(_controller, env, ctx: ExecutionContext) {
+  scheduled(_controller: ScheduledController, env: DocketEnv, ctx: ExecutionContext) {
     ctx.waitUntil(runDailyMaintenance(createDb(env.DB)));
   },
 };

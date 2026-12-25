@@ -155,7 +155,9 @@ export function createTestD1() {
         const results: T[] = [];
 
         for (const stmt of statements) {
-          results.push(allSync ? (statementRunners.get(stmt)!() as T) : await stmt.all());
+          const runner = allSync ? statementRunners.get(stmt) : undefined;
+
+          results.push(runner ? (runner() as T) : await stmt.all());
         }
 
         sqlite.exec('COMMIT;');

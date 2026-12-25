@@ -37,13 +37,15 @@ const PNG_CACHE_CONTROL = 'public, s-maxage=3600';
 
 const SVG_FALLBACK_CACHE_CONTROL = 'public, s-maxage=300';
 
+const DEFAULT_STAMP_COLOR = { bg: '#eceae4', border: '#50535e', ink: '#50535e' };
+
 const STAMP_COLORS: Record<string, { bg: string; border: string; ink: string }> = {
   DISMISSED: { bg: '#fae8e6', border: '#b92d20', ink: '#b92d20' },
   VIABLE: { bg: '#e6f3ec', border: '#126b41', ink: '#126b41' },
   PRECEDENT: { bg: '#e6f3ec', border: '#126b41', ink: '#126b41' },
   CHALLENGED: { bg: '#f8efe0', border: '#8a4f00', ink: '#8a4f00' },
-  EXAMINING: { bg: '#eceae4', border: '#50535e', ink: '#50535e' },
-  FILED: { bg: '#eceae4', border: '#50535e', ink: '#50535e' },
+  EXAMINING: DEFAULT_STAMP_COLOR,
+  FILED: DEFAULT_STAMP_COLOR,
 };
 
 let cachedFonts: Uint8Array<ArrayBuffer>[] | null = null;
@@ -156,7 +158,7 @@ function wrapTextLines(input: string, maxUnits: number, maxLines: number) {
  * Renders a 1200x630 XML-escaped SVG summary card for a public Docket case.
  */
 export function renderCaseOgSvg(dossier: OgCaseInput) {
-  const stamp = STAMP_COLORS[dossier.lifecycleState] ?? STAMP_COLORS.FILED!;
+  const stamp = STAMP_COLORS[dossier.lifecycleState] ?? DEFAULT_STAMP_COLOR;
 
   const stampLabel = escapeXml(dossier.lifecycleState);
 

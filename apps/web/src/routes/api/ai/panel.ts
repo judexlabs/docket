@@ -1,11 +1,11 @@
 import { env } from 'cloudflare:workers';
 import { createFileRoute } from '@tanstack/react-router';
 import { handleAiPanelRequest } from '../../../server/ai/panel-http-handler.ts';
-import type { DocketEnv } from '../../../server/env.ts';
 import { getExecutionContext } from '../../../server/execution-context.ts';
+import { readDocketEnv } from '../../../server/read-env.ts';
 
 async function serveAiPanel({ request }: { request: Request }) {
-  return handleAiPanelRequest(request, env as unknown as DocketEnv, getExecutionContext());
+  return handleAiPanelRequest(request, readDocketEnv(env), getExecutionContext());
 }
 
 export const Route = createFileRoute('/api/ai/panel')({

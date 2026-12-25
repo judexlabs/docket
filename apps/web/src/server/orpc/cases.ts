@@ -17,6 +17,7 @@ import { assertCaseReadable } from './case-visibility.ts';
 import { casesReadProcedures } from './cases-read.ts';
 import { casesUpdateProcedures, resolveCaseActorRole } from './cases-update.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, requireModOrAdmin } from './context.ts';
+import { requireFirstRow } from './db-helpers.ts';
 import { dossierReadProcedures } from './dossier-read.ts';
 
 function slugifyTitle(title: string) {
@@ -59,7 +60,7 @@ export const casesRouter = {
       createdAtSec: Math.floor(nowMs / 1000),
     });
 
-    const [inserted] = await context.db
+    const insertedRows = await context.db
       .insert(cases)
       .values({
         id,
@@ -84,7 +85,7 @@ export const casesRouter = {
       })
       .returning();
 
-    return inserted!;
+    return requireFirstRow(insertedRows, 'case');
   }),
 
   setLifecycleState: mutationProcedure

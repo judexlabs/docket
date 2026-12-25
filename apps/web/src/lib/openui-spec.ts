@@ -130,7 +130,13 @@ export function specToOpenUILang(blocks: ReadonlyArray<DocketOpenUIBlock>) {
   const lines = [`root = EvaluationReport([${names.join(', ')}])`];
 
   for (let i = 0; i < blocks.length; i += 1) {
-    lines.push(blockToStatement(names[i]!, blocks[i]!));
+    const name = names[i];
+
+    const block = blocks[i];
+
+    if (name !== undefined && block !== undefined) {
+      lines.push(blockToStatement(name, block));
+    }
   }
 
   return lines.join('\n');

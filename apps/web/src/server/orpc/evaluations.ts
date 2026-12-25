@@ -30,6 +30,7 @@ import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { executeHeuristicPanelFallback, loadPanelCaseSnapshot } from '../panel/executor.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure, publicProcedure } from './context.ts';
+import { requireFirstRow } from './db-helpers.ts';
 
 interface PanelWorkflowBinding {
   create(options: { params: { runId: string; caseId: string; userId: string } }): Promise<unknown>;
@@ -226,7 +227,7 @@ export const evaluationsRouter = {
         openuiLang: result.openuiSpec.openuiLang,
       });
 
-      const [inserted] = await context.db
+      const insertedRows = await context.db
         .insert(evaluations)
         .values({
           id: `evl_${crypto.randomUUID()}`,
@@ -242,6 +243,8 @@ export const evaluationsRouter = {
           createdAt: nowMs,
         })
         .returning();
+
+      const inserted = requireFirstRow(insertedRows, 'evaluation');
 
       const postAggregates = await recomputeCaseAggregates(context.db, input.caseId, nowMs);
 
@@ -275,7 +278,7 @@ export const evaluationsRouter = {
         }
       }
 
-      return inserted!;
+      return inserted;
     }),
 
   listPanelRunsByCase: publicProcedure
@@ -433,7 +436,7 @@ export const evaluationsRouter = {
         });
       }
 
-      const [queuedRun] = await context.db
+      const queuedRunRows = await context.db
         .insert(panelRuns)
         .values({
           id: runId,
@@ -446,6 +449,8 @@ export const evaluationsRouter = {
           createdAt: nowMs,
         })
         .returning();
+
+      const queuedRun = requireFirstRow(queuedRunRows, 'panel run');
 
       try {
         await workflow.create({
@@ -470,6 +475,6 @@ export const evaluationsRouter = {
         });
       }
 
-      return queuedRun!;
+      return queuedRun;
     }),
 };

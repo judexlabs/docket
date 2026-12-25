@@ -7,5 +7,6 @@ allowBuilds:
   workerd: true
 minimumReleaseAgeExclude:
   - '@cloudflare/workers-utils@0.67.1'
+  - '@judexlabs/remand-lint@0.1.2'
   - miniflare@5.20261217.0
   - wrangler@4.176.1

@@ -51,6 +51,22 @@ const SCOPE_OPTIONS: ReadonlyArray<{ scope: ApiKeyScope; description: string }> 
   { scope: 'mcp:write', description: 'Submit structured updates via MCP write tools' },
 ];
 
+function normalizePermissions(raw: unknown): Record<string, string[]> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+
+  const normalized: Record<string, string[]> = {};
+
+  for (const [key, value] of Object.entries(raw)) {
+    if (Array.isArray(value)) {
+      normalized[key] = value.filter((item): item is string => typeof item === 'string');
+    }
+  }
+
+  return normalized;
+}
+
 const EXPIRY_OPTIONS: ReadonlyArray<{ label: string; seconds: number | undefined }> = [
   { label: 'No expiry', seconds: undefined },
   { label: '30 days', seconds: 30 * 86_400 },
@@ -136,7 +152,18 @@ function ApiKeysSettingsPage() {
 
       const result = await rpc.apiKeys.list({});
 
-      setKeys(result.keys as unknown as StoredKeySummary[]);
+      setKeys(
+        result.keys.map((item) => ({
+          id: item.id,
+          name: item.name ?? null,
+          start: item.start ?? null,
+          prefix: item.prefix ?? null,
+          enabled: item.enabled,
+          permissions: normalizePermissions(item.permissions),
+          expiresAt: item.expiresAt ?? null,
+          createdAt: item.createdAt,
+        })),
+      );
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load API keys.'));
     } finally {

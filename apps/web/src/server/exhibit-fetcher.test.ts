@@ -69,10 +69,8 @@ describe('verifyExhibitUrl', () => {
 
     const checked = validateExhibitUrl('https://example.com/issue/42');
 
-    expect(checked.ok).toBe(true);
-
     if (!checked.ok) {
-      return;
+      throw new Error(`Expected valid exhibit URL: ${checked.reason}`);
     }
 
     const digest = await sha256Hex('Cached complaint excerpt');
@@ -806,10 +804,8 @@ describe('verifyExhibitUrl', () => {
 
     const checked = validateExhibitUrl('https://example.com/cached-shell');
 
-    expect(checked.ok).toBe(true);
-
     if (!checked.ok) {
-      return;
+      throw new Error(`Expected valid exhibit URL: ${checked.reason}`);
     }
 
     await db.insert(exhibitUrlCache).values({

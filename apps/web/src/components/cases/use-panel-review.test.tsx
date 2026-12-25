@@ -166,7 +166,7 @@ describe('usePanelReview polling and stale response guards', () => {
     await act(async () => {
       sseRes.destroy(new Error('network drop'));
 
-      await panelPromise.catch(() => undefined);
+      await expect(panelPromise).rejects.toThrow();
 
       await flushAsync();
     });

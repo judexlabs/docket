@@ -34,9 +34,9 @@ export async function persistExhibitVerificationResult(
     .where(and(eq(exhibits.id, input.exhibitId), eq(exhibits.verificationStatus, 'PENDING')))
     .returning({ id: exhibits.id, authorId: exhibits.authorId });
 
-  if (updated.length > 0) {
-    const row = updated[0]!;
+  const row = updated[0];
 
+  if (row) {
     await recomputeCaseAggregates(db, input.caseId, nowMs);
 
     await syncExhibitVerificationReputation(db, {

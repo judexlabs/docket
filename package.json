@@ -13,7 +13,7 @@
     "test": "vp test"
   },
   "devDependencies": {
-    "@interfere/landmines": "^0.4.0",
+    "@judexlabs/remand-lint": "^0.1.2",
     "@types/node": "^26.6.12",
     "jsdom": "^31.3.0",
     "typescript": "^7.0.2",

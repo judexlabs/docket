@@ -54,8 +54,13 @@ function stripIllegalXmlChars(value: string) {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
 
-    if (code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code !== 0x7f)) {
-      out += value[i]!;
+    const char = value[i];
+
+    if (
+      char !== undefined &&
+      (code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code !== 0x7f))
+    ) {
+      out += char;
     }
   }
 

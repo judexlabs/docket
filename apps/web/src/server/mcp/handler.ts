@@ -103,7 +103,11 @@ function isSameOriginRequest(request: Request) {
   }
 }
 
-function parseRpcPayload(raw: string) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseRpcPayload(raw: string): JsonRpcRequest | null {
   let parsed: unknown;
 
   try {
@@ -112,30 +116,32 @@ function parseRpcPayload(raw: string) {
     return null;
   }
 
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     return null;
   }
 
-  const candidate = parsed as Record<string, unknown>;
-
-  if (candidate.jsonrpc !== '2.0' || typeof candidate.method !== 'string') {
+  if (parsed.jsonrpc !== '2.0' || typeof parsed.method !== 'string') {
     return null;
   }
 
-  const id = candidate.id;
+  const id = parsed.id;
 
   if (id !== undefined && id !== null && typeof id !== 'string' && typeof id !== 'number') {
     return null;
   }
 
-  if (
-    candidate.params !== undefined &&
-    (!candidate.params || typeof candidate.params !== 'object' || Array.isArray(candidate.params))
-  ) {
+  const params = parsed.params;
+
+  if (params !== undefined && !isRecord(params)) {
     return null;
   }
 
-  return candidate as unknown as JsonRpcRequest;
+  return {
+    jsonrpc: '2.0',
+    method: parsed.method,
+    ...(id !== undefined ? { id } : {}),
+    ...(params !== undefined ? { params } : {}),
+  };
 }
 
 function mapOrpcErrorResponse(id: string | number | null, error: unknown) {

@@ -20,6 +20,7 @@ import {
   publicProcedure,
   requireModOrAdmin,
 } from './context.ts';
+import { requireFirstRow } from './db-helpers.ts';
 
 async function finalizeVerifiedPrecedent(
   db: DocketDb,
@@ -125,7 +126,7 @@ export const precedentsRouter = {
 
       const isModOrAdmin = context.actor.user.role === 'mod' || context.actor.user.role === 'admin';
 
-      const [inserted] = await context.db
+      const insertedRows = await context.db
         .insert(precedents)
         .values({
           id: `prc_${crypto.randomUUID()}`,
@@ -143,7 +144,9 @@ export const precedentsRouter = {
         })
         .returning();
 
-      if (isModOrAdmin && inserted) {
+      const inserted = requireFirstRow(insertedRows, 'precedent');
+
+      if (isModOrAdmin) {
         await finalizeVerifiedPrecedent(context.db, {
           precedentId: inserted.id,
           caseId: input.caseId,
@@ -154,7 +157,7 @@ export const precedentsRouter = {
         });
       }
 
-      return inserted!;
+      return inserted;
     }),
 
   verify: mutationProcedure

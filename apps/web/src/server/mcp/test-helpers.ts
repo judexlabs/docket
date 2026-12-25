@@ -70,7 +70,13 @@ export function mcpPost(env: DocketEnv, body: unknown, headers: Record<string, s
 export function parseToolText(rpc: JsonRpcResponse) {
   const content = rpc.result?.content as Array<{ type: string; text: string }> | undefined;
 
-  expect(content?.[0]?.type).toBe('text');
+  const first = content?.[0];
 
-  return JSON.parse(content![0]!.text) as Record<string, unknown>;
+  if (!first) {
+    throw new Error('Expected MCP tool response content[0].');
+  }
+
+  expect(first.type).toBe('text');
+
+  return JSON.parse(first.text) as Record<string, unknown>;
 }

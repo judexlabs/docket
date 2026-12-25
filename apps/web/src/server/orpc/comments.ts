@@ -11,6 +11,7 @@ import {
   publicProcedure,
   requireModOrAdmin,
 } from './context.ts';
+import { requireFirstRow } from './db-helpers.ts';
 
 export const commentsRouter = {
   listByCase: publicProcedure
@@ -85,7 +86,7 @@ export const commentsRouter = {
 
       const nowMs = Date.now();
 
-      const [inserted] = await context.db
+      const insertedRows = await context.db
         .insert(comments)
         .values({
           id: `cmt_${crypto.randomUUID()}`,
@@ -99,9 +100,11 @@ export const commentsRouter = {
         })
         .returning();
 
+      const inserted = requireFirstRow(insertedRows, 'comment');
+
       await recomputeCaseAggregates(context.db, input.caseId, nowMs);
 
-      return inserted!;
+      return inserted;
     }),
 
   hide: mutationProcedure

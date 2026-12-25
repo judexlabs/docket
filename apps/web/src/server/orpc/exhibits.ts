@@ -19,6 +19,7 @@ import {
   publicProcedure,
   requireModOrAdmin,
 } from './context.ts';
+import { requireFirstRow } from './db-helpers.ts';
 
 interface WorkflowBinding {
   create(options: { params: Record<string, string> }): Promise<unknown>;
@@ -85,7 +86,7 @@ export const exhibitsRouter = {
 
       const snapshotSha256 = await sha256Hex(cleanExcerpt);
 
-      const [inserted] = await context.db
+      const insertedRows = await context.db
         .insert(exhibits)
         .values({
           id,
@@ -100,6 +101,8 @@ export const exhibitsRouter = {
           createdAt: nowMs,
         })
         .returning();
+
+      const inserted = requireFirstRow(insertedRows, 'exhibit');
 
       await recomputeCaseAggregates(context.db, input.caseId, nowMs);
 
@@ -121,12 +124,12 @@ export const exhibitsRouter = {
               },
             });
           } catch {
-            return inserted!;
+            return inserted;
           }
         }
       }
 
-      return inserted!;
+      return inserted;
     }),
 
   verify: mutationProcedure

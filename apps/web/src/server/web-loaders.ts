@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
-import type { DocketEnv, PublicAuthConfig } from './env.ts';
+import type { PublicAuthConfig } from './env.ts';
+import { readDocketEnv } from './read-env.ts';
 
 export interface ViewerInfo {
   id: string;
@@ -47,7 +48,7 @@ async function buildServerRpcBundle() {
     import('./orpc/router.ts'),
   ]);
 
-  const typedEnv = env as unknown as DocketEnv;
+  const typedEnv = readDocketEnv(env);
 
   const request = getRequest();
 
@@ -121,7 +122,7 @@ export const loadUserProfile = createServerFn({ method: 'GET' })
 export const loadAuthPageConfig = createServerFn({ method: 'GET' }).handler(async () => {
   const [{ env }, envMod] = await Promise.all([import('cloudflare:workers'), import('./env.ts')]);
 
-  return envMod.getPublicAuthConfig(env as unknown as DocketEnv) satisfies PublicAuthConfig;
+  return envMod.getPublicAuthConfig(readDocketEnv(env)) satisfies PublicAuthConfig;
 });
 
 export const loadViewerSession = createServerFn({ method: 'GET' }).handler(async () => {

@@ -251,9 +251,11 @@ function buildConsensusPoints(input: {
     Object.entries(input.verdictCounts) as Array<[EvaluationVerdict, number]>
   ).filter(([, count]) => count > 0);
 
-  if (verdictEntries.length === 1 && input.seatsCompleted >= 2) {
+  const firstVerdictEntry = verdictEntries[0];
+
+  if (verdictEntries.length === 1 && firstVerdictEntry !== undefined && input.seatsCompleted >= 2) {
     points.push(
-      `All ${input.seatsCompleted}/${input.seatsTotal} completed seats returned ${verdictEntries[0]![0]}.`,
+      `All ${input.seatsCompleted}/${input.seatsTotal} completed seats returned ${firstVerdictEntry[0]}.`,
     );
   } else if (input.verdictCounts[input.consensusVerdict] >= 2) {
     points.push(

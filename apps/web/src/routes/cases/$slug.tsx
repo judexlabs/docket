@@ -100,15 +100,17 @@ function CaseDossierPage() {
     );
   }
 
+  const activeDossier = dossier;
+
   const viewer = loaderData.viewer;
 
   const isModOrAdmin = viewer?.role === 'mod' || viewer?.role === 'admin';
 
-  const isAuthor = viewer !== null && viewer.id === dossier.authorId;
+  const isAuthor = viewer !== null && viewer.id === activeDossier.authorId;
 
-  const lifecycleState = dossier.lifecycleState as LifecycleState;
+  const lifecycleState = activeDossier.lifecycleState as LifecycleState;
 
-  const qualityTier = dossier.qualityTier as QualityTier;
+  const qualityTier = activeDossier.qualityTier as QualityTier;
 
   const canEdit = (isAuthor || isModOrAdmin) && EDITABLE_STATES.has(lifecycleState);
 
@@ -116,10 +118,12 @@ function CaseDossierPage() {
 
   const canReopen = isModOrAdmin && lifecycleState === 'DISMISSED';
 
-  const canHide = isModOrAdmin && dossier.hiddenAt === null;
+  const canHide = isModOrAdmin && activeDossier.hiddenAt === null;
 
   const viewerVote: -1 | 0 | 1 =
-    dossier.viewerVote === 1 || dossier.viewerVote === -1 ? dossier.viewerVote : 0;
+    activeDossier.viewerVote === 1 || activeDossier.viewerVote === -1
+      ? activeDossier.viewerVote
+      : 0;
 
   async function handleVote(clicked: -1 | 1) {
     const nextValue: -1 | 0 | 1 = viewerVote === clicked ? 0 : clicked;
@@ -131,7 +135,7 @@ function CaseDossierPage() {
     try {
       const rpc = createDocketRpcClient();
 
-      await rpc.cases.vote({ caseId: dossier!.id, value: nextValue });
+      await rpc.cases.vote({ caseId: activeDossier.id, value: nextValue });
 
       await refreshDossier();
     } catch (err) {
@@ -150,7 +154,7 @@ function CaseDossierPage() {
   }) {
     const rpc = createDocketRpcClient();
 
-    await rpc.cases.update({ caseId: dossier!.id, ...input });
+    await rpc.cases.update({ caseId: activeDossier.id, ...input });
 
     await refreshDossier();
   }
@@ -161,7 +165,7 @@ function CaseDossierPage() {
     try {
       const rpc = createDocketRpcClient();
 
-      await rpc.cases.dismiss({ caseId: dossier!.id, ...(reason ? { reason } : {}) });
+      await rpc.cases.dismiss({ caseId: activeDossier.id, ...(reason ? { reason } : {}) });
 
       setDismissOpen(false);
 
@@ -181,7 +185,7 @@ function CaseDossierPage() {
     try {
       const rpc = createDocketRpcClient();
 
-      await rpc.cases.hide({ caseId: dossier!.id, reason });
+      await rpc.cases.hide({ caseId: activeDossier.id, reason });
 
       setHideOpen(false);
 
@@ -203,7 +207,7 @@ function CaseDossierPage() {
     try {
       const rpc = createDocketRpcClient();
 
-      await rpc.cases.reopen({ caseId: dossier!.id });
+      await rpc.cases.reopen({ caseId: activeDossier.id });
 
       await refreshDossier();
     } catch (err) {
@@ -220,7 +224,7 @@ function CaseDossierPage() {
   }) {
     const rpc = createDocketRpcClient();
 
-    await rpc.exhibits.add({ caseId: dossier!.id, ...input });
+    await rpc.exhibits.add({ caseId: activeDossier.id, ...input });
 
     await refreshDossier();
   }
@@ -242,7 +246,7 @@ function CaseDossierPage() {
   }) {
     const rpc = createDocketRpcClient();
 
-    await rpc.challenges.add({ caseId: dossier!.id, ...input });
+    await rpc.challenges.add({ caseId: activeDossier.id, ...input });
 
     await refreshDossier();
   }
@@ -272,7 +276,7 @@ function CaseDossierPage() {
   }) {
     const rpc = createDocketRpcClient();
 
-    await rpc.precedents.add({ caseId: dossier!.id, ...input });
+    await rpc.precedents.add({ caseId: activeDossier.id, ...input });
 
     await refreshDossier();
   }
@@ -280,7 +284,7 @@ function CaseDossierPage() {
   async function handleAddComment(input: { bodyJson: Record<string, unknown>; parentId?: string }) {
     const rpc = createDocketRpcClient();
 
-    await rpc.comments.add({ caseId: dossier!.id, ...input });
+    await rpc.comments.add({ caseId: activeDossier.id, ...input });
 
     await refreshDossier();
   }
@@ -308,7 +312,7 @@ function CaseDossierPage() {
       headers: Object.keys(headers).length > 0 ? headers : undefined,
     });
 
-    await rpc.evaluations.trigger({ caseId: dossier!.id, panelRole });
+    await rpc.evaluations.trigger({ caseId: activeDossier.id, panelRole });
 
     await refreshDossier();
   }

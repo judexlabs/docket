@@ -334,7 +334,11 @@ export async function handleAiPanelRequest(
       const seatErrors: string[] = [];
 
       settled.forEach((outcome, index) => {
-        const role = PANEL_SEAT_ROLES[index]!;
+        const role = PANEL_SEAT_ROLES[index];
+
+        if (!role) {
+          return;
+        }
 
         if (outcome.status === 'fulfilled') {
           evalRows.push(outcome.value.row);

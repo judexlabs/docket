@@ -17,6 +17,7 @@ import { recomputeCaseAggregates } from '../case-aggregates.ts';
 import { awardChallengeReputation } from '../reputation.ts';
 import { assertCaseReadable } from './case-visibility.ts';
 import { enforceScopeAndRateLimit, mutationProcedure } from './context.ts';
+import { requireFirstRow } from './db-helpers.ts';
 
 function parseLinkedExhibitIds(raw: string) {
   try {
@@ -123,7 +124,7 @@ export const challengesRouter = {
 
       const nowMs = Date.now();
 
-      const [inserted] = await context.db
+      const insertedRows = await context.db
         .insert(challenges)
         .values({
           id: `chl_${crypto.randomUUID()}`,
@@ -139,9 +140,11 @@ export const challengesRouter = {
         })
         .returning();
 
+      const inserted = requireFirstRow(insertedRows, 'challenge');
+
       await syncCaseStateAfterChallenge(context.db, input.caseId, nowMs);
 
-      return inserted!;
+      return inserted;
     }),
 
   resolve: mutationProcedure

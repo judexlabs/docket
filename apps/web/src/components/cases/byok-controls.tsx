@@ -9,9 +9,15 @@ import {
 } from '../ui/dropdown-menu.tsx';
 import { Input } from '../ui/input.tsx';
 
+const DEFAULT_PROVIDER_LABEL: { value: ByokProvider; label: string; placeholder: string } = {
+  value: 'openai',
+  label: 'OpenAI',
+  placeholder: 'Optional model (e.g. gpt-5.4-mini)',
+};
+
 const PROVIDER_LABELS: ReadonlyArray<{ value: ByokProvider; label: string; placeholder: string }> =
   [
-    { value: 'openai', label: 'OpenAI', placeholder: 'Optional model (e.g. gpt-5.4-mini)' },
+    DEFAULT_PROVIDER_LABEL,
     {
       value: 'anthropic',
       label: 'Anthropic',
@@ -79,7 +85,7 @@ export function ByokControls({
   rememberLabel = 'Remember for this tab',
   onChange,
 }: ByokControlsProps) {
-  const active = PROVIDER_LABELS.find((item) => item.value === provider) ?? PROVIDER_LABELS[0]!;
+  const active = PROVIDER_LABELS.find((item) => item.value === provider) ?? DEFAULT_PROVIDER_LABEL;
 
   return (
     <div className="flex flex-col gap-2">

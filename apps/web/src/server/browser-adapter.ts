@@ -115,6 +115,15 @@ function reportCleanupError(label: string, error: unknown) {
   console.warn(`[docket] ${label}`, error);
 }
 
+function isBrowserWorker(value: unknown): value is BrowserWorker {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'fetch' in value &&
+    typeof value.fetch === 'function'
+  );
+}
+
 export function createCloudflareBrowserAdapter(
   binding: Fetcher,
   opts?: { launchImpl?: typeof puppeteer.launch },
@@ -140,8 +149,12 @@ export function createCloudflareBrowserAdapter(
       let active = true;
 
       try {
+        if (!isBrowserWorker(binding)) {
+          throw new Error('Invalid browser binding.');
+        }
+
         browser = await raceWithDeadline(
-          launch(binding as unknown as BrowserWorker),
+          launch(binding),
           remainingTimeoutMs(deadlineAt),
           signal,
           (lateBrowser) => {
