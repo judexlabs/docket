@@ -182,6 +182,7 @@ For first-time `0.1.0` bootstrap (npm requires an existing package before config
   <a href="https://github.com/judexlabs/docket">docket</a> &#183;
   <a href="https://github.com/judexlabs/remand">remand</a> &#183;
   <a href="https://github.com/judexlabs/inquest">inquest</a> &#183;
+  <a href="https://github.com/judexlabs/assize">assize</a> &#183;
   <a href="https://github.com/judexlabs/miter">miter</a> &#183;
   <a href="https://github.com/judexlabs/rubric">rubric</a> &#183;
   <a href="https://github.com/judexlabs/website">website</a>
