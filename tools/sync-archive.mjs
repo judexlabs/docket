@@ -188,14 +188,6 @@ async function scanExistingArchive(resolvedRoot) {
 
       const parsed = await readExistingEntry(targetPath);
 
-      if (
-        relativePath === '2026/sample-case.json' &&
-        parsed?.id === 'case_2026_invoice_reconciler_001' &&
-        parsed.slug !== 'sample-case'
-      ) {
-        continue;
-      }
-
       existingBySlug.set(slug, { filePath: targetPath, relativePath, parsed });
     }
   }

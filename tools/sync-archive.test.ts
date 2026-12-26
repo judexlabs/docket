@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { CaseExportSchema, type CaseExport } from '../packages/protocol/dist/index.js';
 import { isSubstantiveExportDiff, syncArchive } from './sync-archive.mjs';
@@ -390,7 +390,7 @@ describe('syncArchive', () => {
     expect(rewritten.title).toBe('Updated substantive title');
   });
 
-  it('removes archived files on 404 while preserving the canonical sample-case fixture and failing closed on 500', async () => {
+  it('removes archived files on 404 and fails closed on 500', async () => {
     const archiveDir = await makeArchiveDir();
 
     const takenDown = makeExport({
@@ -407,13 +407,6 @@ describe('syncArchive', () => {
       'utf8',
     );
 
-    const canonicalSampleRaw = await readFile(
-      resolve(import.meta.dirname, '../cases/2026/sample-case.json'),
-      'utf8',
-    );
-
-    await writeFile(join(archiveDir, '2026/sample-case.json'), canonicalSampleRaw, 'utf8');
-
     const result = await syncArchive({
       apiUrl: 'https://docket.judexlabs.com',
       archiveDir,
@@ -428,7 +421,6 @@ describe('syncArchive', () => {
 
     expect(result.removed).toEqual(['2026/removed-case.json']);
     expect(existsSync(join(archiveDir, '2026/removed-case.json'))).toBe(false);
-    expect(existsSync(join(archiveDir, '2026/sample-case.json'))).toBe(true);
 
     await writeFile(
       join(archiveDir, '2026/server-error-case.json'),
