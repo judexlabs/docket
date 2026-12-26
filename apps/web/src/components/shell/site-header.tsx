@@ -1,5 +1,6 @@
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import {
+  ArrowUpRight,
   KeyRound,
   LogOut,
   Menu,
@@ -12,6 +13,12 @@ import {
   User,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import {
+  EcosystemCatalogContext,
+  EcosystemSwitcher,
+} from '@/components/shell/ecosystem-switcher.tsx';
+import { JudexMark } from '@/components/shell/judex-mark.tsx';
+import { useEcosystemCatalog } from '@/components/shell/use-ecosystem-catalog.ts';
 import { Button } from '@/components/ui/button.tsx';
 import {
   DropdownMenu,
@@ -22,6 +29,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu.tsx';
 import { authClient } from '@/lib/auth-client.ts';
+import { resolveEcosystemHref, resolveOrgHomeHref } from '@/lib/ecosystem/catalog.ts';
 
 type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -91,6 +99,8 @@ export function SiteHeader() {
 
   const { data: session } = authClient.useSession();
 
+  const ecosystemCatalog = useEcosystemCatalog();
+
   useEffect(() => {
     const initial = readStoredTheme();
 
@@ -135,175 +145,227 @@ export function SiteHeader() {
 
   const { handle, isModOrAdmin } = readSessionUserMeta(user);
 
+  const orgHomeHref = resolveOrgHomeHref(ecosystemCatalog, 'en');
+
+  const mobileEcosystemItems = ecosystemCatalog.items.filter((item) => item.id !== 'docket');
+
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-canvas/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-        <div className="flex items-center gap-6">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-ink"
-          >
-            <Scale className="size-4 text-accent" aria-hidden="true" />
-            <span>Docket</span>
-          </Link>
-          <nav aria-label="Primary" className="hidden items-center gap-4 text-sm sm:flex">
-            <Link
-              to="/"
-              className="text-ink-muted transition-[color] hover:text-ink"
-              activeProps={{ className: 'font-medium text-ink' }}
-              activeOptions={{ exact: true }}
-            >
-              Cases
-            </Link>
-            <Link
-              to="/submit"
-              className="text-ink-muted transition-[color] hover:text-ink"
-              activeProps={{ className: 'font-medium text-ink' }}
-            >
-              Submit
-            </Link>
-            <Link
-              to="/settings/keys"
-              className="text-ink-muted transition-[color] hover:text-ink"
-              activeProps={{ className: 'font-medium text-ink' }}
-            >
-              API Keys
-            </Link>
-            {isModOrAdmin ? (
+    <EcosystemCatalogContext.Provider value={ecosystemCatalog}>
+      <header className="sticky top-0 z-40 border-b border-border bg-canvas/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-6">
+            <div className="flex items-center gap-2.5">
               <Link
-                to="/mod"
+                to="/"
+                className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-ink"
+              >
+                <Scale className="size-4 text-accent" aria-hidden="true" />
+                <span>Docket</span>
+              </Link>
+              <EcosystemSwitcher
+                currentProductId="docket"
+                locale="en"
+                hrefOverrides={{ docket: '/' }}
+                className="hidden sm:inline-flex"
+              />
+            </div>
+            <nav aria-label="Primary" className="hidden items-center gap-4 text-sm sm:flex">
+              <Link
+                to="/"
+                className="text-ink-muted transition-[color] hover:text-ink"
+                activeProps={{ className: 'font-medium text-ink' }}
+                activeOptions={{ exact: true }}
+              >
+                Cases
+              </Link>
+              <Link
+                to="/submit"
                 className="text-ink-muted transition-[color] hover:text-ink"
                 activeProps={{ className: 'font-medium text-ink' }}
               >
-                Moderation
+                Submit
               </Link>
-            ) : null}
-          </nav>
-        </div>
+              <Link
+                to="/settings/keys"
+                className="text-ink-muted transition-[color] hover:text-ink"
+                activeProps={{ className: 'font-medium text-ink' }}
+              >
+                API Keys
+              </Link>
+              {isModOrAdmin ? (
+                <Link
+                  to="/mod"
+                  className="text-ink-muted transition-[color] hover:text-ink"
+                  activeProps={{ className: 'font-medium text-ink' }}
+                >
+                  Moderation
+                </Link>
+              ) : null}
+            </nav>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="default" className="hidden sm:inline-flex">
-            <Link to="/submit">
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>File Case</span>
-            </Link>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button asChild size="sm" variant="default" className="hidden sm:inline-flex">
+              <Link to="/submit">
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span>File Case</span>
+              </Link>
+            </Button>
 
-          {user ? (
+            {user ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="hidden gap-1.5 sm:inline-flex">
+                    <User className="size-3.5 text-ink-muted" aria-hidden="true" />
+                    <span className="max-w-28 truncate">{user.name || user.email}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel className="truncate font-normal text-ink-muted">
+                    {user.email}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {handle ? (
+                    <DropdownMenuItem
+                      onSelect={() => navigate({ to: '/u/$handle', params: { handle } })}
+                    >
+                      <User className="size-4" aria-hidden="true" />
+                      <span>Profile (@{handle})</span>
+                    </DropdownMenuItem>
+                  ) : null}
+                  {isModOrAdmin ? (
+                    <DropdownMenuItem onSelect={() => navigate({ to: '/mod' })}>
+                      <ShieldCheck className="size-4" aria-hidden="true" />
+                      <span>Moderation</span>
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
+                    <KeyRound className="size-4" aria-hidden="true" />
+                    <span>API Keys</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => navigate({ to: '/submit' })}>
+                    <Plus className="size-4" aria-hidden="true" />
+                    <span>Submit Case</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={handleSignOut}>
+                    <LogOut className="size-4" aria-hidden="true" />
+                    <span>Sign out</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <Button asChild variant="outline" size="sm" className="hidden sm:inline-flex">
+                <Link to="/sign-in">Sign in</Link>
+              </Button>
+            )}
+
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="hidden gap-1.5 sm:inline-flex">
-                  <User className="size-3.5 text-ink-muted" aria-hidden="true" />
-                  <span className="max-w-28 truncate">{user.name || user.email}</span>
+                <Button variant="ghost" size="icon" aria-label="Theme preference">
+                  <ThemeIcon className="size-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuLabel className="truncate font-normal text-ink-muted">
-                  {user.email}
-                </DropdownMenuLabel>
+                <DropdownMenuLabel>Appearance</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {handle ? (
+                <DropdownMenuItem onSelect={() => selectTheme('light')}>
+                  <Sun className="size-4" aria-hidden="true" />
+                  <span>Light</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => selectTheme('dark')}>
+                  <Moon className="size-4" aria-hidden="true" />
+                  <span>Dark</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => selectTheme('system')}>
+                  <Monitor className="size-4" aria-hidden="true" />
+                  <span>System</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Navigation menu"
+                  className="sm:hidden"
+                >
+                  <Menu className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-[80dvh] w-56 overflow-y-auto">
+                <DropdownMenuItem onSelect={() => navigate({ to: '/' })}>Cases</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate({ to: '/submit' })}>
+                  Submit Case
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
+                  API Keys
+                </DropdownMenuItem>
+                {user && handle ? (
                   <DropdownMenuItem
                     onSelect={() => navigate({ to: '/u/$handle', params: { handle } })}
                   >
-                    <User className="size-4" aria-hidden="true" />
-                    <span>Profile (@{handle})</span>
+                    Profile (@{handle})
                   </DropdownMenuItem>
                 ) : null}
                 {isModOrAdmin ? (
                   <DropdownMenuItem onSelect={() => navigate({ to: '/mod' })}>
-                    <ShieldCheck className="size-4" aria-hidden="true" />
-                    <span>Moderation</span>
+                    Moderation
                   </DropdownMenuItem>
                 ) : null}
-                <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
-                  <KeyRound className="size-4" aria-hidden="true" />
-                  <span>API Keys</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => navigate({ to: '/submit' })}>
-                  <Plus className="size-4" aria-hidden="true" />
-                  <span>Submit Case</span>
-                </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={handleSignOut}>
-                  <LogOut className="size-4" aria-hidden="true" />
-                  <span>Sign out</span>
+                <DropdownMenuLabel>Judex Labs</DropdownMenuLabel>
+                <DropdownMenuItem asChild>
+                  <a
+                    href={orgHomeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="justify-between"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <JudexMark size={14} className="shrink-0" />
+                      <span>Judex Labs</span>
+                    </span>
+                    <span className="inline-flex items-center">
+                      <ArrowUpRight className="size-3.5 text-ink-muted" aria-hidden="true" />
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </span>
+                  </a>
                 </DropdownMenuItem>
+                {mobileEcosystemItems.map((item) => (
+                  <DropdownMenuItem key={item.id} asChild>
+                    <a
+                      href={resolveEcosystemHref(item, 'en')}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="justify-between"
+                    >
+                      <span>{item.name}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        {item.status === 'dev' ? (
+                          <span className="font-mono text-[0.625rem] text-ink-muted">In Dev</span>
+                        ) : null}
+                        <ArrowUpRight className="size-3.5 text-ink-muted" aria-hidden="true" />
+                        <span className="sr-only"> (opens in a new tab)</span>
+                      </span>
+                    </a>
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                {user ? (
+                  <DropdownMenuItem onSelect={handleSignOut}>Sign out</DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onSelect={() => navigate({ to: '/sign-in' })}>
+                    Sign in
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : (
-            <Button asChild variant="outline" size="sm" className="hidden sm:inline-flex">
-              <Link to="/sign-in">Sign in</Link>
-            </Button>
-          )}
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Theme preference">
-                <ThemeIcon className="size-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Appearance</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => selectTheme('light')}>
-                <Sun className="size-4" aria-hidden="true" />
-                <span>Light</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => selectTheme('dark')}>
-                <Moon className="size-4" aria-hidden="true" />
-                <span>Dark</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => selectTheme('system')}>
-                <Monitor className="size-4" aria-hidden="true" />
-                <span>System</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Navigation menu"
-                className="sm:hidden"
-              >
-                <Menu className="size-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => navigate({ to: '/' })}>Cases</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate({ to: '/submit' })}>
-                Submit Case
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
-                API Keys
-              </DropdownMenuItem>
-              {user && handle ? (
-                <DropdownMenuItem
-                  onSelect={() => navigate({ to: '/u/$handle', params: { handle } })}
-                >
-                  Profile (@{handle})
-                </DropdownMenuItem>
-              ) : null}
-              {isModOrAdmin ? (
-                <DropdownMenuItem onSelect={() => navigate({ to: '/mod' })}>
-                  Moderation
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuSeparator />
-              {user ? (
-                <DropdownMenuItem onSelect={handleSignOut}>Sign out</DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem onSelect={() => navigate({ to: '/sign-in' })}>
-                  Sign in
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+    </EcosystemCatalogContext.Provider>
   );
 }
