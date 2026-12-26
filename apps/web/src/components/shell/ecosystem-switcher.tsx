@@ -91,8 +91,8 @@ export function EcosystemCatalogPanel({
         aria-current={isOrgHomeCurrent ? 'page' : undefined}
         onClick={onNavigate}
         className={cn(
-          'flex items-center justify-between gap-3 rounded-md px-2.5 py-2 transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-          isOrgHomeCurrent && 'bg-surface-elevated/70',
+          'flex items-center justify-between gap-3 rounded-md px-2.5 py-2 transition-colors hover:bg-surface-elevated dark:hover:bg-canvas/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          isOrgHomeCurrent && 'bg-surface-elevated/70 dark:bg-canvas/50',
         )}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -141,8 +141,8 @@ export function EcosystemCatalogPanel({
                   aria-current={isCurrent ? 'page' : undefined}
                   onClick={onNavigate}
                   className={cn(
-                    'flex items-center justify-between gap-3 rounded-md px-2.5 py-2 transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                    isCurrent && 'bg-surface-elevated/70',
+                    'flex items-center justify-between gap-3 rounded-md px-2.5 py-2 transition-colors hover:bg-surface-elevated dark:hover:bg-canvas/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                    isCurrent && 'bg-surface-elevated/70 dark:bg-canvas/50',
                   )}
                 >
                   <span className="flex min-w-0 flex-col gap-0.5">
@@ -160,7 +160,7 @@ export function EcosystemCatalogPanel({
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5">
                     {item.status === 'dev' ? (
-                      <span className="rounded-full border border-border bg-surface-elevated px-1.5 py-0.5 font-mono text-[0.625rem] leading-none font-medium whitespace-nowrap text-ink-muted">
+                      <span className="rounded-full border border-border bg-surface-elevated px-1.5 py-0.5 font-mono text-[0.625rem] leading-none font-medium whitespace-nowrap text-ink-muted dark:bg-canvas/70">
                         {copy.inDev}
                       </span>
                     ) : null}
