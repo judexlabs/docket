@@ -1,6 +1,7 @@
 # Local worktrees & agent scratch
 .worktrees/
 .superpowers/
+docs/superpowers/
 
 # Dependencies & package manager
 node_modules/
