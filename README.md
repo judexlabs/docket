@@ -177,13 +177,8 @@ For first-time `0.1.0` bootstrap (npm requires an existing package before config
 ---
 
 <p align="center">
-  <strong>Judex Labs Ecosystem:</strong>
-  <a href="https://judexlabs.com">judexlabs.com</a> &#183;
-  <a href="https://github.com/judexlabs/docket">docket</a> &#183;
-  <a href="https://github.com/judexlabs/remand">remand</a> &#183;
-  <a href="https://github.com/judexlabs/inquest">inquest</a> &#183;
-  <a href="https://github.com/judexlabs/assize">assize</a> &#183;
-  <a href="https://github.com/judexlabs/miter">miter</a> &#183;
-  <a href="https://github.com/judexlabs/rubric">rubric</a> &#183;
-  <a href="https://github.com/judexlabs/website">website</a>
+  Part of <a href="https://judexlabs.com"><strong>Judex Labs</strong></a> &#183;
+  <a href="https://github.com/judexlabs">All Projects</a> &#183;
+  <a href="https://judexlabs.com/docs">Docs</a> &#183;
+  <a href="https://github.com/orgs/judexlabs/discussions">Discussions</a>
 </p>
