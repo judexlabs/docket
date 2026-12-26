@@ -123,9 +123,11 @@ describe('ecosystem catalog validation and href resolution', () => {
     const docket = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'docket');
     const remand = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'remand');
     const inquest = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'inquest');
+    const rostra = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'rostra');
     expect(docket?.docsHref).toBe('https://docket.judexlabs.com/how-it-works');
     expect(remand?.docsHref).toBe('https://remand.judexlabs.com/docs');
     expect(inquest?.docsHref).toBe('https://inquest.judexlabs.com/docs');
+    expect(rostra?.docsHref).toBe('https://rostra.judexlabs.com/docs');
   });
 
   it('rejects malformed payloads and disallowed URLs', () => {
@@ -218,7 +220,7 @@ describe('EcosystemSwitcher SSR and interactive behavior', () => {
 
     expect(panelMarkup).toContain('href="/" aria-current="page"');
     const inDevMatches = panelMarkup.match(/>In Dev</g) ?? [];
-    expect(inDevMatches).toHaveLength(3);
+    expect(inDevMatches).toHaveLength(2);
   });
 
   it('opens and closes popover via click and Escape key with expected link semantics', async () => {
@@ -253,7 +255,7 @@ describe('EcosystemSwitcher SSR and interactive behavior', () => {
       const rostraLink = Array.from(dialog?.querySelectorAll('a') ?? []).find((anchor) =>
         anchor.textContent?.includes('Rostra'),
       );
-      expect(rostraLink?.getAttribute('href')).toBe('https://github.com/judexlabs/rostra');
+      expect(rostraLink?.getAttribute('href')).toBe('https://rostra.judexlabs.com');
       expect(rostraLink?.getAttribute('target')).toBe('_blank');
       expect(rostraLink?.getAttribute('rel')).toBe('noopener noreferrer');
 
