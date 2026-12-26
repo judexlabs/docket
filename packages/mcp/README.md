@@ -24,10 +24,14 @@ Example MCP client configuration:
 }
 ```
 
-## Tools
+## Tools, Resources & Prompts
 
-- **Read (anonymous, Spotlighting-wrapped):** `docket_search_cases`, `docket_search_kill_log`, `docket_get_case`
-- **Write (requires API key with `mcp:write` + `cases:write`):** `docket_file_case`, `docket_add_exhibit`, `docket_add_challenge`, `docket_add_precedent`
+- **Read Tools (5, anonymous, Spotlighting-wrapped):** `docket_search_cases`, `docket_search_kill_log`, `docket_get_case`, `docket_find_similar`, `docket_export_case`
+- **Write Tools (8, requires API key with `mcp:write` + `cases:write`):** `docket_file_case`, `docket_add_exhibit`, `docket_add_challenge`, `docket_add_precedent`, `docket_trigger_evaluation`, `docket_add_comment`, `docket_dismiss_case`, `docket_resolve_challenge`
+- **Resources (2):** `docket://kill-log/recent`, `docket://case/{slug}`
+- **Prompts (2):** `pre-build-falsification`, `red-team-case`
+
+Docket also exposes the same tools, resources, and prompts over Remote Streamable HTTP at `POST https://docket.judexlabs.com/api/mcp` — see [https://docket.judexlabs.com/agents](https://docket.judexlabs.com/agents).
 
 ## Environment Variables
 
