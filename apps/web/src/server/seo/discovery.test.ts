@@ -164,8 +164,18 @@ describe('discovery endpoints', () => {
 
     const xml = await response.text();
 
-    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect(xml).toContain(
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+    );
     expect(xml).toContain('<loc>https://docket.judexlabs.com/</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/how-it-works</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/zh-cn/how-it-works</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/guidelines</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/zh-cn/guidelines</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/agents</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/zh-cn/agents</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/terms</loc>');
+    expect(xml).toContain('<loc>https://docket.judexlabs.com/zh-cn/terms</loc>');
     expect(xml).not.toContain('hidden-secret-case');
     expect(xml).not.toContain('deleted-gone-case');
 
@@ -205,8 +215,16 @@ describe('discovery endpoints', () => {
     const body = await response.text();
 
     expect(body).toContain('Kill Log');
+    expect(body).toContain('https://docket.judexlabs.com/how-it-works');
+    expect(body).toContain('https://docket.judexlabs.com/zh-cn/how-it-works');
+    expect(body).toContain('https://docket.judexlabs.com/guidelines');
+    expect(body).toContain('https://docket.judexlabs.com/agents');
+    expect(body).toContain('https://docket.judexlabs.com/terms');
+    expect(body).toContain('https://judexlabs.com/privacy/docket');
     expect(body).toContain('https://docket.judexlabs.com/?sort=kill_log');
     expect(body).toContain('/api/mcp');
+    expect(body).toContain('mcp:write');
+    expect(body).toContain('cases:write');
     expect(body).toContain('/cases/<slug>/export.json');
     expect(body).toContain('/cases/<slug>/export.md');
     expect(body).toContain('/api/og/<slug>.png');

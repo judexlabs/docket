@@ -1,6 +1,8 @@
+import { Link } from '@tanstack/react-router';
 import { SocialProviderIcon } from '@/components/auth/social-provider-icon.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Separator } from '@/components/ui/separator.tsx';
+import { getPrivacyUrl } from '@/lib/site-locale.ts';
 import type { SocialProviderId } from '@/lib/social-providers.ts';
 import type { PublicAuthConfig } from '@/server/env.ts';
 
@@ -140,6 +142,26 @@ export function SocialSignInPanel({
           ) : null}
         </div>
       )}
+
+      <p className="text-center text-xs leading-relaxed text-ink-muted">
+        By continuing, you agree to the{' '}
+        <Link
+          to="/terms"
+          className="text-ink underline decoration-border underline-offset-4 transition-[color] hover:text-accent"
+        >
+          Terms of Service
+        </Link>{' '}
+        and acknowledge the{' '}
+        <a
+          href={getPrivacyUrl('en')}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-ink underline decoration-border underline-offset-4 transition-[color] hover:text-accent"
+        >
+          Privacy Policy
+        </a>
+        .
+      </p>
     </div>
   );
 }

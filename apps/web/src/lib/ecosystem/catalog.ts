@@ -40,6 +40,7 @@ export const STATIC_ECOSYSTEM_CATALOG: EcosystemCatalog = {
       status: 'live',
       href: 'https://docket.judexlabs.com',
       supportsLocalePrefix: false,
+      docsHref: 'https://docket.judexlabs.com/how-it-works',
       repoUrl: 'https://github.com/judexlabs/docket',
     },
     {

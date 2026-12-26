@@ -10,17 +10,25 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as FeedDotxmlRouteImport } from './routes/feed[.]xml'
+import { Route as GuidelinesRouteImport } from './routes/guidelines'
+import { Route as HowItWorksRouteImport } from './routes/how-it-works'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as ModRouteImport } from './routes/mod'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as SubmitRouteImport } from './routes/submit'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as CasesSlugRouteImport } from './routes/cases/$slug'
 import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as UHandleRouteImport } from './routes/u/$handle'
+import { Route as ZhCnAgentsRouteImport } from './routes/zh-cn/agents'
+import { Route as ZhCnGuidelinesRouteImport } from './routes/zh-cn/guidelines'
+import { Route as ZhCnHowItWorksRouteImport } from './routes/zh-cn/how-it-works'
+import { Route as ZhCnTermsRouteImport } from './routes/zh-cn/terms'
 import { Route as ApiAiEvaluateRouteImport } from './routes/api/ai/evaluate'
 import { Route as ApiAiPanelRouteImport } from './routes/api/ai/panel'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -34,9 +42,24 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AgentsRoute = AgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FeedDotxmlRoute = FeedDotxmlRouteImport.update({
   id: '/feed.xml',
   path: '/feed.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GuidelinesRoute = GuidelinesRouteImport.update({
+  id: '/guidelines',
+  path: '/guidelines',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HowItWorksRoute = HowItWorksRouteImport.update({
+  id: '/how-it-works',
+  path: '/how-it-works',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
@@ -69,6 +92,11 @@ const SubmitRoute = SubmitRouteImport.update({
   path: '/submit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMcpRoute = ApiMcpRouteImport.update({
   id: '/api/mcp',
   path: '/api/mcp',
@@ -87,6 +115,26 @@ const SettingsKeysRoute = SettingsKeysRouteImport.update({
 const UHandleRoute = UHandleRouteImport.update({
   id: '/u/$handle',
   path: '/u/$handle',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ZhCnAgentsRoute = ZhCnAgentsRouteImport.update({
+  id: '/zh-cn/agents',
+  path: '/zh-cn/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ZhCnGuidelinesRoute = ZhCnGuidelinesRouteImport.update({
+  id: '/zh-cn/guidelines',
+  path: '/zh-cn/guidelines',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ZhCnHowItWorksRoute = ZhCnHowItWorksRouteImport.update({
+  id: '/zh-cn/how-it-works',
+  path: '/zh-cn/how-it-works',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ZhCnTermsRoute = ZhCnTermsRouteImport.update({
+  id: '/zh-cn/terms',
+  path: '/zh-cn/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAiEvaluateRoute = ApiAiEvaluateRouteImport.update({
@@ -127,17 +175,25 @@ const CasesSlugExportDotmdRoute = CasesSlugExportDotmdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/agents': typeof AgentsRoute
   '/feed.xml': typeof FeedDotxmlRoute
+  '/guidelines': typeof GuidelinesRoute
+  '/how-it-works': typeof HowItWorksRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/mod': typeof ModRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/submit': typeof SubmitRoute
+  '/terms': typeof TermsRoute
   '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/u/$handle': typeof UHandleRoute
+  '/zh-cn/agents': typeof ZhCnAgentsRoute
+  '/zh-cn/guidelines': typeof ZhCnGuidelinesRoute
+  '/zh-cn/how-it-works': typeof ZhCnHowItWorksRoute
+  '/zh-cn/terms': typeof ZhCnTermsRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -148,17 +204,25 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/agents': typeof AgentsRoute
   '/feed.xml': typeof FeedDotxmlRoute
+  '/guidelines': typeof GuidelinesRoute
+  '/how-it-works': typeof HowItWorksRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/mod': typeof ModRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/submit': typeof SubmitRoute
+  '/terms': typeof TermsRoute
   '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/u/$handle': typeof UHandleRoute
+  '/zh-cn/agents': typeof ZhCnAgentsRoute
+  '/zh-cn/guidelines': typeof ZhCnGuidelinesRoute
+  '/zh-cn/how-it-works': typeof ZhCnHowItWorksRoute
+  '/zh-cn/terms': typeof ZhCnTermsRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -170,17 +234,25 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/agents': typeof AgentsRoute
   '/feed.xml': typeof FeedDotxmlRoute
+  '/guidelines': typeof GuidelinesRoute
+  '/how-it-works': typeof HowItWorksRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/mod': typeof ModRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sign-in': typeof SignInRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/submit': typeof SubmitRoute
+  '/terms': typeof TermsRoute
   '/api/mcp': typeof ApiMcpRoute
   '/cases/$slug': typeof CasesSlugRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/u/$handle': typeof UHandleRoute
+  '/zh-cn/agents': typeof ZhCnAgentsRoute
+  '/zh-cn/guidelines': typeof ZhCnGuidelinesRoute
+  '/zh-cn/how-it-works': typeof ZhCnHowItWorksRoute
+  '/zh-cn/terms': typeof ZhCnTermsRoute
   '/api/ai/evaluate': typeof ApiAiEvaluateRoute
   '/api/ai/panel': typeof ApiAiPanelRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -193,17 +265,25 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/agents'
     | '/feed.xml'
+    | '/guidelines'
+    | '/how-it-works'
     | '/llms.txt'
     | '/mod'
     | '/robots.txt'
     | '/sign-in'
     | '/sitemap.xml'
     | '/submit'
+    | '/terms'
     | '/api/mcp'
     | '/cases/$slug'
     | '/settings/keys'
     | '/u/$handle'
+    | '/zh-cn/agents'
+    | '/zh-cn/guidelines'
+    | '/zh-cn/how-it-works'
+    | '/zh-cn/terms'
     | '/api/ai/evaluate'
     | '/api/ai/panel'
     | '/api/auth/$'
@@ -214,17 +294,25 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/agents'
     | '/feed.xml'
+    | '/guidelines'
+    | '/how-it-works'
     | '/llms.txt'
     | '/mod'
     | '/robots.txt'
     | '/sign-in'
     | '/sitemap.xml'
     | '/submit'
+    | '/terms'
     | '/api/mcp'
     | '/cases/$slug'
     | '/settings/keys'
     | '/u/$handle'
+    | '/zh-cn/agents'
+    | '/zh-cn/guidelines'
+    | '/zh-cn/how-it-works'
+    | '/zh-cn/terms'
     | '/api/ai/evaluate'
     | '/api/ai/panel'
     | '/api/auth/$'
@@ -235,17 +323,25 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/agents'
     | '/feed.xml'
+    | '/guidelines'
+    | '/how-it-works'
     | '/llms.txt'
     | '/mod'
     | '/robots.txt'
     | '/sign-in'
     | '/sitemap.xml'
     | '/submit'
+    | '/terms'
     | '/api/mcp'
     | '/cases/$slug'
     | '/settings/keys'
     | '/u/$handle'
+    | '/zh-cn/agents'
+    | '/zh-cn/guidelines'
+    | '/zh-cn/how-it-works'
+    | '/zh-cn/terms'
     | '/api/ai/evaluate'
     | '/api/ai/panel'
     | '/api/auth/$'
@@ -257,17 +353,25 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AgentsRoute: typeof AgentsRoute
   FeedDotxmlRoute: typeof FeedDotxmlRoute
+  GuidelinesRoute: typeof GuidelinesRoute
+  HowItWorksRoute: typeof HowItWorksRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   ModRoute: typeof ModRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SignInRoute: typeof SignInRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SubmitRoute: typeof SubmitRoute
+  TermsRoute: typeof TermsRoute
   ApiMcpRoute: typeof ApiMcpRoute
   CasesSlugRoute: typeof CasesSlugRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
   UHandleRoute: typeof UHandleRoute
+  ZhCnAgentsRoute: typeof ZhCnAgentsRoute
+  ZhCnGuidelinesRoute: typeof ZhCnGuidelinesRoute
+  ZhCnHowItWorksRoute: typeof ZhCnHowItWorksRoute
+  ZhCnTermsRoute: typeof ZhCnTermsRoute
   ApiAiEvaluateRoute: typeof ApiAiEvaluateRoute
   ApiAiPanelRoute: typeof ApiAiPanelRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -286,11 +390,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/agents': {
+      id: '/agents'
+      path: '/agents'
+      fullPath: '/agents'
+      preLoaderRoute: typeof AgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/feed.xml': {
       id: '/feed.xml'
       path: '/feed.xml'
       fullPath: '/feed.xml'
       preLoaderRoute: typeof FeedDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/guidelines': {
+      id: '/guidelines'
+      path: '/guidelines'
+      fullPath: '/guidelines'
+      preLoaderRoute: typeof GuidelinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/how-it-works': {
+      id: '/how-it-works'
+      path: '/how-it-works'
+      fullPath: '/how-it-works'
+      preLoaderRoute: typeof HowItWorksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/llms.txt': {
@@ -335,6 +460,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SubmitRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mcp': {
       id: '/api/mcp'
       path: '/api/mcp'
@@ -361,6 +493,34 @@ declare module '@tanstack/react-router' {
       path: '/u/$handle'
       fullPath: '/u/$handle'
       preLoaderRoute: typeof UHandleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/zh-cn/agents': {
+      id: '/zh-cn/agents'
+      path: '/zh-cn/agents'
+      fullPath: '/zh-cn/agents'
+      preLoaderRoute: typeof ZhCnAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/zh-cn/guidelines': {
+      id: '/zh-cn/guidelines'
+      path: '/zh-cn/guidelines'
+      fullPath: '/zh-cn/guidelines'
+      preLoaderRoute: typeof ZhCnGuidelinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/zh-cn/how-it-works': {
+      id: '/zh-cn/how-it-works'
+      path: '/zh-cn/how-it-works'
+      fullPath: '/zh-cn/how-it-works'
+      preLoaderRoute: typeof ZhCnHowItWorksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/zh-cn/terms': {
+      id: '/zh-cn/terms'
+      path: '/zh-cn/terms'
+      fullPath: '/zh-cn/terms'
+      preLoaderRoute: typeof ZhCnTermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/ai/evaluate': {
@@ -417,17 +577,25 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AgentsRoute: AgentsRoute,
   FeedDotxmlRoute: FeedDotxmlRoute,
+  GuidelinesRoute: GuidelinesRoute,
+  HowItWorksRoute: HowItWorksRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
   ModRoute: ModRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SignInRoute: SignInRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   SubmitRoute: SubmitRoute,
+  TermsRoute: TermsRoute,
   ApiMcpRoute: ApiMcpRoute,
   CasesSlugRoute: CasesSlugRoute,
   SettingsKeysRoute: SettingsKeysRoute,
   UHandleRoute: UHandleRoute,
+  ZhCnAgentsRoute: ZhCnAgentsRoute,
+  ZhCnGuidelinesRoute: ZhCnGuidelinesRoute,
+  ZhCnHowItWorksRoute: ZhCnHowItWorksRoute,
+  ZhCnTermsRoute: ZhCnTermsRoute,
   ApiAiEvaluateRoute: ApiAiEvaluateRoute,
   ApiAiPanelRoute: ApiAiPanelRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

@@ -1,3 +1,10 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
@@ -19,6 +26,37 @@ async function renderPanel(props: {
   busyProvider?: string | null;
   onSignIn?: (providerId: SocialProviderId | 'oidc') => void;
 }) {
+  const rootRoute = createRootRoute({
+    component: () => (
+      <SocialSignInPanel
+        authConfig={props.authConfig}
+        errorMessage={props.errorMessage ?? null}
+        busyProvider={props.busyProvider ?? null}
+        onSignIn={props.onSignIn ?? (() => undefined)}
+      />
+    ),
+  });
+
+  const routeTree = rootRoute.addChildren([
+    createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/',
+      component: () => null,
+    }),
+    createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/terms',
+      component: () => null,
+    }),
+  ]);
+
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
+
+  await router.load();
+
   const container = document.createElement('div');
 
   document.body.appendChild(container);
@@ -26,14 +64,7 @@ async function renderPanel(props: {
   const root = createRoot(container);
 
   await act(async () => {
-    root.render(
-      <SocialSignInPanel
-        authConfig={props.authConfig}
-        errorMessage={props.errorMessage ?? null}
-        busyProvider={props.busyProvider ?? null}
-        onSignIn={props.onSignIn ?? (() => undefined)}
-      />,
-    );
+    root.render(<RouterProvider router={router} />);
   });
 
   return {

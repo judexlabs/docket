@@ -466,13 +466,25 @@ function SubmitCasePage() {
             ))}
           </div>
 
-          <div className="flex items-center justify-end gap-3">
-            <Button asChild variant="ghost">
-              <Link to="/">Cancel</Link>
-            </Button>
-            <Button type="submit" disabled={submitting || createdSlug !== null}>
-              {submitting ? 'Publishing...' : 'Publish Case'}
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-ink-muted">
+              Original submissions are licensed under CC BY-SA 4.0. Review the{' '}
+              <Link
+                to="/guidelines"
+                className="text-ink underline decoration-border underline-offset-4 transition-[color] hover:text-accent"
+              >
+                Community Guidelines
+              </Link>
+              .
+            </p>
+            <div className="flex items-center gap-3">
+              <Button asChild variant="ghost">
+                <Link to="/">Cancel</Link>
+              </Button>
+              <Button type="submit" disabled={submitting || createdSlug !== null}>
+                {submitting ? 'Publishing...' : 'Publish Case'}
+              </Button>
+            </div>
           </div>
         </form>
 

@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { createDb } from '../../db/index.ts';
 import { cases } from '../../db/schema.ts';
+import { DOC_PAGE_PATHS, getPrivacyUrl, toLocalePath } from '../../lib/site-locale.ts';
 import type { DocketEnv } from '../env.ts';
 
 const DEFAULT_SITE_ORIGIN = 'https://docket.judexlabs.com';
@@ -112,8 +113,26 @@ export async function handleSitemapRequest(env: DocketEnv) {
     .orderBy(desc(cases.updatedAt), desc(cases.id))
     .limit(SITEMAP_LIMIT);
 
+  const docEntries = DOC_PAGE_PATHS.flatMap((docPath) => {
+    const enUrl = escapeXml(`${origin}${toLocalePath(docPath, 'en')}`);
+
+    const zhUrl = escapeXml(`${origin}${toLocalePath(docPath, 'zh-cn')}`);
+
+    const alternates = [
+      `    <xhtml:link rel="alternate" hreflang="en" href="${enUrl}"/>`,
+      `    <xhtml:link rel="alternate" hreflang="zh-CN" href="${zhUrl}"/>`,
+      `    <xhtml:link rel="alternate" hreflang="x-default" href="${enUrl}"/>`,
+    ];
+
+    return [
+      ['  <url>', `    <loc>${enUrl}</loc>`, ...alternates, '  </url>'].join('\n'),
+      ['  <url>', `    <loc>${zhUrl}</loc>`, ...alternates, '  </url>'].join('\n'),
+    ];
+  });
+
   const urlEntries = [
     `  <url>\n    <loc>${escapeXml(`${origin}/`)}</loc>\n  </url>`,
+    ...docEntries,
     ...rows.map((row) => {
       const loc = escapeXml(`${origin}/cases/${encodeURIComponent(row.slug)}`);
 
@@ -125,7 +144,7 @@ export async function handleSitemapRequest(env: DocketEnv) {
 
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ...urlEntries,
     '</urlset>',
     '',
@@ -180,9 +199,17 @@ export function handleLlmsTxtRequest(env: DocketEnv) {
     `- [Atom Feed](${origin}/feed.xml): Subscribe by \`?view=hot|top|challenged|kill_log|precedents|newest\` and optional \`?category=<slug>\`.`,
     `- [Sitemap](${origin}/sitemap.xml): XML sitemap covering up to 1,000 recently updated public cases.`,
     '',
+    '## Guides & Legal',
+    '',
+    `- [How Docket Works](${origin}/how-it-works) ([简体中文](${origin}/zh-cn/how-it-works)): 5-step falsification loop, glossary, lifecycle states, scoring, reputation, and views.`,
+    `- [Community Guidelines](${origin}/guidelines) ([简体中文](${origin}/zh-cn/guidelines)): Exhibit rules, formatting limits, moderation actions, and CC BY-SA 4.0 licensing.`,
+    `- [Agents, CLI & MCP API](${origin}/agents) ([简体中文](${origin}/zh-cn/agents)): CLI commands, local stdio MCP, remote MCP endpoint, API keys, exports, and Spotlighting.`,
+    `- [Terms of Service](${origin}/terms) ([简体中文](${origin}/zh-cn/terms)): Account responsibilities, CC BY-SA 4.0 license, acceptable use, BYOK, and disclaimers.`,
+    `- [Privacy Policy](${getPrivacyUrl('en')}) ([简体中文](${getPrivacyUrl('zh-cn')})): Data handling, OAuth tokens, API keys, BYOK, exhibit fetches, and retention.`,
+    '',
     '## Machine-Readable Endpoints',
     '',
-    `- \`POST ${origin}/api/mcp\`: Remote Streamable HTTP MCP server for reading public cases, finding similar ideas, and verifying citations. External excerpts are Spotlighting-wrapped as \`untrusted_external_data\`.`,
+    `- \`POST ${origin}/api/mcp\`: Remote Streamable HTTP MCP server exposing 5 anonymous read tools, 8 write tools (requires a \`dk_\` Bearer API key with both \`mcp:write\` and \`cases:write\` scopes), 2 resources, and 2 prompts. External excerpts are Spotlighting-wrapped as \`untrusted_external_data\`.`,
     `- \`GET ${origin}/cases/<slug>/export.json\`: Structured CaseExport JSON (\`schemaVersion: "1.1.0"\`, \`CC-BY-SA-4.0\`).`,
     `- \`GET ${origin}/cases/<slug>/export.md\`: Formatted Markdown dossier export with exhibit hashes and attribution.`,
     `- \`GET ${origin}/api/og/<slug>.png\`: Dynamic 1200x630 OpenGraph case summary card.`,

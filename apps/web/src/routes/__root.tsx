@@ -1,21 +1,36 @@
-import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-router';
+import {
+  createRootRoute,
+  HeadContent,
+  Outlet,
+  Scripts,
+  useRouterState,
+} from '@tanstack/react-router';
+import { SiteFooter } from '@/components/shell/site-footer.tsx';
 import { SiteHeader } from '@/components/shell/site-header.tsx';
+import { localeFromPath } from '@/lib/site-locale.ts';
 import globalCssUrl from '@/styles/global.css?url';
 
 const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem('docket-theme')||'system';var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d){document.documentElement.classList.add('dark');}}catch(e){}})();`;
 
 function RootDocument() {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+
+  const locale = localeFromPath(pathname);
+
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={locale === 'zh-cn' ? 'zh-CN' : 'en'} suppressHydrationWarning>
       <head>
         <HeadContent />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-dvh bg-canvas text-ink antialiased">
+      <body className="flex min-h-dvh flex-col bg-canvas text-ink antialiased">
         <SiteHeader />
-        <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
           <Outlet />
         </main>
+        <SiteFooter locale={locale} />
         <Scripts />
       </body>
     </html>

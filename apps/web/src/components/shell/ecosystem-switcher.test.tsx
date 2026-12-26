@@ -120,8 +120,10 @@ describe('ecosystem catalog validation and href resolution', () => {
       'rostra',
     ]);
 
+    const docket = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'docket');
     const remand = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'remand');
     const inquest = STATIC_ECOSYSTEM_CATALOG.items.find((item) => item.id === 'inquest');
+    expect(docket?.docsHref).toBe('https://docket.judexlabs.com/how-it-works');
     expect(remand?.docsHref).toBe('https://remand.judexlabs.com/docs');
     expect(inquest?.docsHref).toBe('https://inquest.judexlabs.com/docs');
   });

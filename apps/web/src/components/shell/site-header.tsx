@@ -192,6 +192,13 @@ export function SiteHeader() {
               >
                 API Keys
               </Link>
+              <Link
+                to="/how-it-works"
+                className="text-ink-muted transition-[color] hover:text-ink"
+                activeProps={{ className: 'font-medium text-ink' }}
+              >
+                How it works
+              </Link>
               {isModOrAdmin ? (
                 <Link
                   to="/mod"
@@ -302,6 +309,9 @@ export function SiteHeader() {
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => navigate({ to: '/settings/keys' })}>
                   API Keys
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate({ to: '/how-it-works' })}>
+                  How it works
                 </DropdownMenuItem>
                 {user && handle ? (
                   <DropdownMenuItem
